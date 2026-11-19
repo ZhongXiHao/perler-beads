@@ -1,0 +1,41 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: perler-beads-mysql
+    # 时区设成 UTC，见 db/init/schema.sql 头部约定
+    command: --default-time-zone=+00:00
+    environment:
+      MYSQL_DATABASE: perler_beads
+      # 仅限本机开发：root 空密码，所以端口只绑本机回环地址
+      MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+    ports:
+      - "127.0.0.1:3308:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # 只在数据目录为空（容器第一次创建）时执行；改了建表脚本要 docker compose down -v 重建
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7.4
+    container_name: perler-beads-redis
+    # 开启 AOF，草稿、Feed 收件箱等只在 Redis 里的数据重启后不丢
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      # 仅限本机开发：无密码，所以端口只绑本机回环地址
+      - "127.0.0.1:6380:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  mysql-data:
+  redis-data:
