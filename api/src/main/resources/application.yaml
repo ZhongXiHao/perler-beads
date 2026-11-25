@@ -2,7 +2,7 @@ spring:
   application:
     name: api
   datasource:
-    # connectionTimeZone=UTC：库里所有 DATETIME 都存 UTC，见 db/init/schema.sql 头部约定
+    # connectionTimeZone=UTC：库里所有 DATETIME 都存 UTC，见 db/init/01-schema.sql 头部约定
     url: ${DB_URL:jdbc:mysql://localhost:3308/perler_beads?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}
     username: ${DB_USER:root}
     password: ${DB_PASSWORD:}

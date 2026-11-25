@@ -4,6 +4,7 @@
 -- 由 compose.yaml 挂载到 /docker-entrypoint-initdb.d，只在 MySQL 数据目录为空
 -- （容器第一次创建）时执行，库名取自 MYSQL_DATABASE（perler_beads）。
 -- 改了这个文件想重新建表：docker compose down -v 后再 up。
+-- 目录里的脚本按文件名顺序执行：01 建表，02 基础数据（正式环境也要），03 开发假数据。
 --
 -- 约定：
 --   1. 时间：所有 DATETIME 存 UTC。MySQL 以 --default-time-zone=+00:00 启动，
@@ -104,6 +105,8 @@ CREATE TABLE `bead_color` (
     `name`        VARCHAR(32)      NOT NULL DEFAULT '' COMMENT '颜色名',
     `hex`         CHAR(7)          NOT NULL COMMENT '颜色值，如 #FF0000',
     `is_dark`     TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '是否深色（渲染时决定格内文字用浅色）：0 否，1 是',
+    `series`      TINYINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '所属系列：1 基础系列（如 MARD 221 色），2 扩展系列（如 MARD 291 色独有的特殊效果色）',
+    `sort`        SMALLINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '品牌内展示顺序，按色系再按色号数字排（A1、A2…A10），不能直接按 code 字符串排',
     `create_time` DATETIME         NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `update_time` DATETIME         NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`),
@@ -167,19 +170,9 @@ CREATE TABLE `favorite` (
 -- 商户
 -- ---------------------------------------------------------------------
 
-CREATE TABLE `shop_type` (
-    `id`          INT UNSIGNED     NOT NULL AUTO_INCREMENT COMMENT '主键',
-    `name`        VARCHAR(32)      NOT NULL COMMENT '类型名',
-    `icon`        VARCHAR(255)     NOT NULL DEFAULT '' COMMENT '图标 URL',
-    `sort`        TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '排序，越小越靠前',
-    `create_time` DATETIME         NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-    `update_time` DATETIME         NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
-    PRIMARY KEY (`id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '商户类型';
-
+-- 只有实体拼豆店一类商户，不分类型；附近的店统一放 Redis GEO key shop:geo
 CREATE TABLE `shop` (
     `id`          BIGINT UNSIGNED  NOT NULL AUTO_INCREMENT COMMENT '主键',
-    `type_id`     INT UNSIGNED     NOT NULL COMMENT '商户类型',
     `owner_id`    BIGINT UNSIGNED  NULL     DEFAULT NULL COMMENT '店主（user.role = 1 的用户），可空表示未认领',
     `name`        VARCHAR(64)      NOT NULL COMMENT '店名',
     `images`      VARCHAR(2048)    NOT NULL DEFAULT '' COMMENT '图片 URL，逗号分隔',
@@ -193,7 +186,6 @@ CREATE TABLE `shop` (
     `create_time` DATETIME         NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `update_time` DATETIME         NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`),
-    KEY `idx_type` (`type_id`),
     KEY `idx_owner` (`owner_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '实体拼豆店';
 

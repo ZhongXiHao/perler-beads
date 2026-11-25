@@ -2,7 +2,7 @@ services:
   mysql:
     image: mysql:8.0
     container_name: perler-beads-mysql
-    # 时区设成 UTC，见 db/init/schema.sql 头部约定
+    # 时区设成 UTC，见 db/init/01-schema.sql 头部约定
     command: --default-time-zone=+00:00
     environment:
       MYSQL_DATABASE: perler_beads
