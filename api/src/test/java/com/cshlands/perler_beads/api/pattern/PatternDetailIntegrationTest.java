@@ -1,0 +1,144 @@
+package com.cshlands.perler_beads.api.pattern;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+import com.cshlands.perler_beads.api.common.auth.LoginSessions;
+import com.cshlands.perler_beads.api.common.auth.LoginUser;
+import com.jayway.jsonpath.JsonPath;
+
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * GET /patterns/{id} 可见性：已发布所有人可见；草稿和已下架只有作者可见，其他人（包括匿名）一律 404。
+ * 作者是种子用户 1，其他用户是种子用户 2。状态直接用 SQL 改，不依赖还没写的发布接口。
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+class PatternDetailIntegrationTest {
+
+    private static final String TITLE_PREFIX = "it-detail-";
+
+    @Autowired
+    private MockMvc mvc;
+    @Autowired
+    private LoginSessions sessions;
+    @Autowired
+    private JdbcTemplate jdbc;
+    @Autowired
+    private JsonMapper json;
+
+    private String authorToken;
+    private String otherToken;
+    private long patternId;
+
+    @BeforeEach
+    void createDraft() throws Exception {
+        authorToken = sessions.create(new LoginUser(1, "拼豆小白", "", LoginUser.ROLE_USER));
+        otherToken = sessions.create(new LoginUser(2, "像素画师", "", LoginUser.ROLE_USER));
+
+        String body = mvc.perform(post("/patterns")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + authorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "title", TITLE_PREFIX + "draft",
+                                "width", 1,
+                                "height", 1,
+                                "brand", "MARD",
+                                "palette", List.of(1),
+                                "grid", "AQ=="))))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        patternId = ((Number) JsonPath.read(body, "$.id")).longValue();
+    }
+
+    @AfterEach
+    void cleanUp() {
+        List<Long> ids = jdbc.queryForList("SELECT id FROM pattern WHERE title LIKE ?", Long.class, TITLE_PREFIX + "%");
+        for (Long id : ids) {
+            jdbc.update("DELETE FROM pattern_color WHERE pattern_id = ?", id);
+            jdbc.update("DELETE FROM pattern_data WHERE pattern_id = ?", id);
+            jdbc.update("DELETE FROM pattern WHERE id = ?", id);
+        }
+        sessions.remove(authorToken);
+        sessions.remove(otherToken);
+    }
+
+    @Test
+    void draftIsVisibleOnlyToAuthor() throws Exception {
+        mvc.perform(asAuthor()).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DRAFT"));
+        mvc.perform(asOther()).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("PATTERN_NOT_FOUND"));
+        // 匿名访问草稿也要 404，不能是 401，否则能据此探测草稿是否存在
+        mvc.perform(anonymous()).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("PATTERN_NOT_FOUND"));
+    }
+
+    @Test
+    void publishedIsVisibleToEveryone() throws Exception {
+        setStatus(PatternStatus.PUBLISHED);
+
+        mvc.perform(asAuthor()).andExpect(status().isOk());
+        mvc.perform(asOther()).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PUBLISHED"));
+        mvc.perform(anonymous()).andExpect(status().isOk())
+                .andExpect(jsonPath("$.author.id").value(1))
+                .andExpect(jsonPath("$.palette[0].code").value("A1"))
+                .andExpect(jsonPath("$.grid").value("AQ=="));
+    }
+
+    @Test
+    void offShelfIsVisibleOnlyToAuthor() throws Exception {
+        setStatus(PatternStatus.OFF_SHELF);
+
+        mvc.perform(asAuthor()).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("OFF_SHELF"));
+        mvc.perform(asOther()).andExpect(status().isNotFound());
+        mvc.perform(anonymous()).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void deletedIsInvisibleEvenToAuthor() throws Exception {
+        setStatus(PatternStatus.PUBLISHED);
+        jdbc.update("UPDATE pattern SET deleted = 1 WHERE id = ?", patternId);
+
+        mvc.perform(asAuthor()).andExpect(status().isNotFound());
+        mvc.perform(anonymous()).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void unknownIdIsNotFound() throws Exception {
+        mvc.perform(get("/patterns/{id}", Long.MAX_VALUE))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("PATTERN_NOT_FOUND"));
+    }
+
+    private void setStatus(PatternStatus status) {
+        jdbc.update("UPDATE pattern SET status = ? WHERE id = ?", status.code(), patternId);
+    }
+
+    private MockHttpServletRequestBuilder asAuthor() {
+        return get("/patterns/{id}", patternId).header(HttpHeaders.AUTHORIZATION, "Bearer " + authorToken);
+    }
+
+    private MockHttpServletRequestBuilder asOther() {
+        return get("/patterns/{id}", patternId).header(HttpHeaders.AUTHORIZATION, "Bearer " + otherToken);
+    }
+
+    private MockHttpServletRequestBuilder anonymous() {
+        return get("/patterns/{id}", patternId);
+    }
+}

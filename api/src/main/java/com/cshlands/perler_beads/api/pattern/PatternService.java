@@ -1,5 +1,6 @@
 package com.cshlands.perler_beads.api.pattern;
 
+import com.cshlands.perler_beads.api.common.auth.LoginUser;
 import com.cshlands.perler_beads.api.common.auth.UserHolder;
 import com.cshlands.perler_beads.api.common.exception.BizException;
 import com.cshlands.perler_beads.api.user.UserService;
@@ -29,6 +30,14 @@ class PatternService {
         if (row == null || row.deleted() != 0) {
             throw new BizException(PatternErrorCode.PATTERN_NOT_FOUND);
         }
+
+        // 图纸可见性
+        LoginUser viewer = UserHolder.get();   // 公开接口，可能为 null
+        boolean isAuthor = viewer != null && Objects.equals(viewer.id(), row.userId());
+        if (row.status() != PatternStatus.PUBLISHED && !isAuthor) {
+            throw new BizException(PatternErrorCode.PATTERN_NOT_FOUND);
+        }
+
         Long id = row.id();
         PatternDataRow patternDataRow = patternMapper.selectPatternDataById(id);
         if (patternDataRow == null) {

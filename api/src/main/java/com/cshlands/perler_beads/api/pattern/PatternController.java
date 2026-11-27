@@ -18,7 +18,7 @@ class PatternController {
     @PublicApi
     @GetMapping("/{id}")
     PatternVO get(@PathVariable long id) {
-        return null;
+        return patternService.getDetail(id);
     }
 
     /** 新建图纸（草稿）。返回 201，Location 指向新图纸，body 是图纸详情。 */
