@@ -37,7 +37,7 @@ record NewPatternRequest(
         @NotNull(message = "网格不能为空")
         @Size(min = 1, max = 65536, message = "网格最多 65536 格")
         byte[] grid
-) {
+) implements PatternRequest {
     NewPatternRequest {
         beadSize = beadSize == null ? BeadSize.STANDARD : beadSize;
         style = style == null ? PatternStyle.UNCATEGORIZED : style;

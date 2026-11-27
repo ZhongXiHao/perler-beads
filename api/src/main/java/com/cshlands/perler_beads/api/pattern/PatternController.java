@@ -21,7 +21,9 @@ class PatternController {
         return patternService.getDetail(id);
     }
 
-    /** 新建图纸（草稿）。返回 201，Location 指向新图纸，body 是图纸详情。 */
+    /**
+     * 新建图纸（草稿）。返回 201，Location 指向新图纸，body 是图纸详情。
+     */
     @PostMapping
     ResponseEntity<PatternVO> create(@Valid @RequestBody NewPatternRequest request) {
         PatternVO vo = patternService.create(request);
@@ -31,5 +33,13 @@ class PatternController {
                 .buildAndExpand(vo.id())
                 .toUri();
         return ResponseEntity.created(location).body(vo);
+    }
+
+    /**
+     * 更新图纸。返回 200，body 是更新后的图纸详情。
+     */
+    @PutMapping("/{id}")
+    PatternVO update(@PathVariable long id, @Valid @RequestBody UpdatePatternRequest request) {
+        return patternService.update(id,request);
     }
 }
