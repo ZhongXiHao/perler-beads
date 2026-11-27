@@ -11,12 +11,10 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 class AuthWebConfig implements WebMvcConfigurer {
 
     /**
-     * 不需要登录的路径。默认所有接口都要登录，公开接口要在这里显式加上，
+     * 不需要登录的路径。默认所有接口都要登录，公开接口必须显式标注 {@link PublicApi}，此处只配置无法修改的 Spring Boot 默认路径。
      * 这样新接口忘了配置时是「多拦了」而不是「漏拦了」。
      */
     static final String[] PUBLIC_PATHS = {
-            "/user/code",
-            "/user/login",
             "/error",
     };
 

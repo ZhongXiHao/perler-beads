@@ -1,21 +1,15 @@
 package com.cshlands.perler_beads.api.user;
 
-import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.ResponseStatus;
-import org.springframework.web.bind.annotation.RestController;
-
 import com.cshlands.perler_beads.api.common.auth.BearerToken;
 import com.cshlands.perler_beads.api.common.auth.LoginUser;
+import com.cshlands.perler_beads.api.common.auth.PublicApi;
 import com.cshlands.perler_beads.api.common.auth.UserHolder;
-
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/user")
@@ -30,6 +24,7 @@ class UserController {
     }
 
     /** 发送登录验证码。 */
+    @PublicApi
     @PostMapping("/code")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void sendCode(@Valid @RequestBody SendCodeRequest request) {
@@ -37,6 +32,7 @@ class UserController {
     }
 
     /** 验证码登录，未注册的手机号自动注册。 */
+    @PublicApi
     @PostMapping("/login")
     LoginResponse login(@Valid @RequestBody LoginRequest request) {
         return new LoginResponse(userService.login(request.phone(), request.code()));
