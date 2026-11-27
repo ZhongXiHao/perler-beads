@@ -20,3 +20,5 @@ server:
 mybatis:
   configuration:
     map-underscore-to-camel-case: true
+    # 所有枚举字段按 CodeEnum.code() 存取，见 CodeEnumTypeHandler
+    default-enum-type-handler: com.cshlands.perler_beads.api.common.mybatis.CodeEnumTypeHandler

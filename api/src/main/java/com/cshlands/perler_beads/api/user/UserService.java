@@ -99,4 +99,12 @@ public class UserService {
     private static LoginUser toLoginUser(User user) {
         return new LoginUser(user.getId(), user.getNickName(), user.getIcon(), user.getRole());
     }
+
+    public UserVO getUserById(Long userId) {
+        User user = userMapper.selectById(userId);
+        if (user == null) {
+            throw new BizException(UserErrorCode.USER_NOT_FOUND);
+        }
+        return new UserVO(user.getId(), user.getNickName(), user.getIcon());
+    }
 }

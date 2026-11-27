@@ -18,4 +18,7 @@ interface UserMapper {
     /** 注册时建一行默认的 user_info，与 user 一对一。 */
     @Insert("INSERT INTO user_info (user_id) VALUES (#{userId})")
     int insertInfo(long userId);
+
+    @Select("SELECT id, phone, nick_name, icon, role, create_time, update_time FROM user WHERE id = #{id}")
+    User selectById(Long id);
 }

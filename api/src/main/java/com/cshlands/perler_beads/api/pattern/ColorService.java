@@ -13,4 +13,8 @@ class ColorService {
     public List<ColorVO> getColors(String brand, Integer series) {
         return colorMapper.selectByBrand(brand, series);
     }
+
+    public List<ColorVO> getColorsByIds(List<Integer> colorIds) {
+        return colorMapper.selectByIds(colorIds);
+    }
 }

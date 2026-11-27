@@ -1,19 +1,35 @@
 package com.cshlands.perler_beads.api.pattern;
 
+import java.net.URI;
+
 import com.cshlands.perler_beads.api.common.auth.PublicApi;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 @RestController
 @RequestMapping("/patterns")
+@RequiredArgsConstructor
 class PatternController {
+    private final PatternService patternService;
+
     @PublicApi
     @GetMapping("/{id}")
     PatternVO get(@PathVariable long id) {
         return null;
     }
 
+    /** 新建图纸（草稿）。返回 201，Location 指向新图纸，body 是图纸详情。 */
     @PostMapping
-    PatternVO create(@RequestBody PatternVO pattern) {
-        return null;
+    ResponseEntity<PatternVO> create(@Valid @RequestBody NewPatternRequest request) {
+        PatternVO vo = patternService.create(request);
+        // 基于当前请求地址拼接，会自动带上 context-path（/api）和域名
+        URI location = ServletUriComponentsBuilder.fromCurrentRequest()
+                .path("/{id}")
+                .buildAndExpand(vo.id())
+                .toUri();
+        return ResponseEntity.created(location).body(vo);
     }
 }

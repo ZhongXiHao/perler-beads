@@ -7,4 +7,12 @@
         <if test="series != null">AND series = #{series}</if>
         ORDER BY sort
     </select>
+
+    <select id="selectByIds" resultType="com.cshlands.perler_beads.api.pattern.ColorVO">
+        SELECT id, code, hex, is_dark, series FROM bead_color
+        WHERE id IN
+        <foreach collection="colorIds" item="colorId" open="(" separator="," close=")">
+            #{colorId}
+        </foreach>
+    </select>
 </mapper>

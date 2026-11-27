@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cshlands.perler_beads.api.pattern.PatternMapper">
+    <insert id="insertColors">
+        INSERT INTO pattern_color (pattern_id, color_id, cnt) VALUES
+        <foreach collection="colors" item="color" separator=",">
+            (#{patternId}, #{color.colorId}, #{color.count})
+        </foreach>
+    </insert>
+
+    <insert id="insertData">
+        INSERT INTO pattern_data (pattern_id, palette, grid, grid_format)
+        VALUES (#{patternId}, #{palette}, #{grid}, 1)
+    </insert>
+</mapper>
