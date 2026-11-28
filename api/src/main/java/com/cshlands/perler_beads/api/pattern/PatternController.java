@@ -54,4 +54,11 @@ class PatternController {
     PatternVO unpublish(@PathVariable long id) {
         return patternService.unpublish(id);
     }
+
+    /** 软删除。返回 204；已删除或看不到时 404，别人已发布的图纸 403。 */
+    @DeleteMapping("/{id}")
+    ResponseEntity<Void> delete(@PathVariable long id) {
+        patternService.delete(id);
+        return ResponseEntity.noContent().build();
+    }
 }

@@ -176,12 +176,16 @@ class PatternService {
         return getDetail(patternId);
     }
 
-    /** 发布：DRAFT → PUBLISHED。已发布时幂等返回，平台下架时 409，空图纸 409 PATTERN_EMPTY。 */
+    /**
+     * 发布：DRAFT → PUBLISHED。已发布时幂等返回，平台下架时 409，空图纸 409 PATTERN_EMPTY。
+     */
     PatternVO publish(long patternId) {
         return transition(patternId, PatternStatus.DRAFT, PatternStatus.PUBLISHED);
     }
 
-    /** 作者撤回：PUBLISHED → DRAFT。已是草稿时幂等返回，平台下架时 409。 */
+    /**
+     * 作者撤回：PUBLISHED → DRAFT。已是草稿时幂等返回，平台下架时 409。
+     */
     PatternVO unpublish(long patternId) {
         return transition(patternId, PatternStatus.PUBLISHED, PatternStatus.DRAFT);
     }
@@ -218,6 +222,21 @@ class PatternService {
             throw new BizException(PatternErrorCode.PATTERN_STATUS_INVALID);
         }
         return getDetail(patternId);
+    }
+
+    /**
+     * 软删除，任何状态都能删。
+     * <p>
+     * 软删除而不是物理删除：帖子通过 pattern_id 引用图纸，要能显示「图纸已删除」而不是查不到数据；
+     * 误删可以恢复；方便排查问题。
+     * <p>
+     * 重复删除返回 404：删除后图纸对所有人都「不存在」，和 GET 一致。服务器状态不会因为再删一次而改变，
+     * 这已经满足 HTTP 对 DELETE 幂等的定义（幂等指对服务器状态的影响相同，不要求状态码相同）。
+     * 并发的两个删除都通过了检查时，后一个 UPDATE 影响 0 行，忽略即可。
+     */
+    void delete(long patternId) {
+        PatternRow row = loadForWrite(patternId);
+        patternMapper.softDelete(patternId, row.userId());
     }
 
     /**

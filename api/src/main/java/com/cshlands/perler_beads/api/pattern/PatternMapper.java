@@ -63,4 +63,11 @@ interface PatternMapper {
     int updateStatus(@Param("id") Long id, @Param("userId") Long userId,
                      @Param("from") PatternStatus from, @Param("to") PatternStatus to,
                      @Param("requireNonEmpty") boolean requireNonEmpty);
+
+    /**
+     * 软删除：只把 pattern.deleted 置 1，pattern_data、pattern_color 保留。
+     * 带上 deleted = 0：并发的第二个删除请求影响 0 行，图纸已是删除状态，结果不变。
+     */
+    @Update("UPDATE pattern SET deleted = 1 WHERE id = #{id} AND user_id = #{userId} AND deleted = 0")
+    int softDelete(@Param("id") Long id, @Param("userId") Long userId);
 }
