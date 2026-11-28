@@ -10,6 +10,10 @@
  * - palette 满 255 色时，先自动移除没用到的颜色再追加；仍然满了才提示。
  * - 保存时去掉没用到的颜色并重新映射格子值（保留剩下颜色的相对顺序），保存成功后以服务器返回的为准。
  * - 空图纸也要传至少 1 个颜色（后端要求 palette 为 1~255 个），这时保留当前颜色。
+ *
+ * 是否有修改：加载和保存成功后，把服务器上的内容记成基准快照（baseline）。
+ * 「未保存」标记和保存按钮都和基准对比，而不是「改过就算」：撤销回原样就不算修改，
+ * 内容没变时保存不发请求，version 不会白白加 1，也不会让另一个窗口误报冲突。
  */
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
@@ -29,6 +33,7 @@ import {
   MAX_SIZE,
   MIN_SIZE,
   resizeGrid,
+  sameCells,
 } from '@/utils/grid'
 import { STATUS_TAG, STATUS_TEXT } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
@@ -69,7 +74,59 @@ const palette = shallowRef<BeadColor[]>([])
 const revision = ref(0)
 /** 内容修改计数：保存请求期间用户继续画时，响应回来不能覆盖本地内容 */
 let editSeq = 0
+/** 和基准快照相比有没有修改 */
 const dirty = ref(false)
+
+/** 服务器上的内容（新建时是空白初始状态），用来判断有没有修改 */
+interface Baseline {
+  title: string
+  width: number
+  height: number
+  beadSize: BeadSize
+  paletteIds: number[]
+  grid: Uint8Array
+}
+let baseline: Baseline | null = null
+
+function baselineOf(p: PatternDetail): Baseline {
+  return {
+    title: p.title,
+    width: p.width,
+    height: p.height,
+    beadSize: p.beadSize,
+    paletteIds: p.palette.map((c) => c.id),
+    grid: decodeGrid(p.grid),
+  }
+}
+
+function baselineOfCurrent(): Baseline {
+  return {
+    title: title.value.trim(),
+    width: width.value,
+    height: height.value,
+    beadSize: beadSize.value,
+    paletteIds: palette.value.map((c) => c.id),
+    grid: grid.value.slice(),
+  }
+}
+
+/** 当前内容和基准是否不同。最大 256 × 256，逐格比较不到 1ms，每笔画完比一次没有压力 */
+function hasChanges(): boolean {
+  const b = baseline
+  if (!b) return true
+  if (title.value.trim() !== b.title || beadSize.value !== b.beadSize) return true
+  if (width.value !== b.width || height.value !== b.height) return true
+  return !sameCells(
+    grid.value,
+    palette.value.map((c) => c.id),
+    b.grid,
+    b.paletteIds,
+  )
+}
+
+function refreshDirty() {
+  dirty.value = hasChanges()
+}
 
 const loading = ref(false)
 const loadError = ref<'not-found' | 'forbidden' | null>(null)
@@ -165,7 +222,7 @@ function clearHistory() {
 function markChanged() {
   revision.value++
   editSeq++
-  dirty.value = true
+  refreshDirty()
 }
 
 // ---------- palette ----------
@@ -313,6 +370,7 @@ function resetNew() {
   grid.value = new Uint8Array(DEFAULT_SIZE * DEFAULT_SIZE)
   revision.value++
   loadError.value = null
+  baseline = baselineOfCurrent()
   dirty.value = false
   clearHistory()
 }
@@ -327,6 +385,7 @@ async function loadPattern(id: number) {
       return
     }
     applyDetail(p)
+    baseline = baselineOf(p)
     dirty.value = false
     clearHistory()
     // 默认选中第一个颜色，打开就能接着画
@@ -402,11 +461,17 @@ function buildContent(): PatternContent | null {
 
 async function save(): Promise<boolean> {
   if (saving.value) return false
+  const isNew = patternId.value === null
+  // 和服务器上的内容一样就不发请求，version 不变
+  if (!isNew && !hasChanges()) {
+    dirty.value = false
+    ElMessage.info('没有修改，不需要保存')
+    return true
+  }
   const body = buildContent()
   if (!body) return false
   saving.value = true
   const seqAtStart = editSeq
-  const isNew = patternId.value === null
   try {
     const res = isNew
       ? await createPattern(body)
@@ -415,15 +480,17 @@ async function save(): Promise<boolean> {
           { ...body, version: version.value },
           { quiet: ['PATTERN_VERSION_CONFLICT', 'PATTERN_EMPTY'] },
         )
+    baseline = baselineOf(res)
     if (editSeq === seqAtStart) {
       // 请求期间没有新的修改：以服务器返回的内容为准（palette 已经压缩过）
       applyDetail(res)
       dirty.value = false
     } else {
-      // 请求期间又画了几笔：只更新 id / 版本 / 状态，本地内容保留，仍是未保存
+      // 请求期间又画了几笔：只更新 id / 版本 / 状态，本地内容保留，和新的基准对比决定是否未保存
       patternId.value = res.id
       version.value = res.version
       status.value = res.status
+      refreshDirty()
     }
     if (isNew) {
       ElMessage.success('已创建草稿')
@@ -552,13 +619,13 @@ onBeforeUnmount(() => {
 })
 
 function onTitleInput() {
-  dirty.value = true
   editSeq++
+  refreshDirty()
 }
 
 function onBeadSizeChange() {
-  dirty.value = true
   editSeq++
+  refreshDirty()
 }
 </script>
 

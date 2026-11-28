@@ -58,6 +58,27 @@ export function compactPalette<T>(palette: readonly T[], grid: Uint8Array): { pa
   return { palette: next, grid: out }
 }
 
+/**
+ * 两张图的每个格子颜色是否完全相同。比较的是格子对应的色号 id，而不是下标：
+ * palette 顺序不同、或者多了没用到的颜色，只要画面一样就算相同。
+ * 两个 grid 的长度要和同一个 width × height 对应，调用方先比较宽高。
+ */
+export function sameCells(
+  aGrid: Uint8Array,
+  aPaletteIds: readonly number[],
+  bGrid: Uint8Array,
+  bPaletteIds: readonly number[],
+): boolean {
+  if (aGrid.length !== bGrid.length) return false
+  for (let i = 0; i < aGrid.length; i++) {
+    const a = aGrid[i]!
+    const b = bGrid[i]!
+    if (a === 0 && b === 0) continue
+    if (a === 0 || b === 0 || aPaletteIds[a - 1] !== bPaletteIds[b - 1]) return false
+  }
+  return true
+}
+
 /** 改尺寸：以左上角为锚点，多出来的部分裁掉，不够的补 0 */
 export function resizeGrid(grid: Uint8Array, w: number, h: number, nw: number, nh: number): Uint8Array {
   const out = new Uint8Array(nw * nh)
