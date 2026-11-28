@@ -1,0 +1,72 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    /** 需要登录 */
+    auth?: boolean
+    /** 全屏布局（编辑器）：页面自己占满主区域，不加内边距 */
+    fullscreen?: boolean
+    title?: string
+  }
+}
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/', redirect: '/patterns' },
+    {
+      path: '/login',
+      name: 'login',
+      component: () => import('@/views/LoginView.vue'),
+      meta: { title: '登录' },
+    },
+    {
+      path: '/patterns',
+      name: 'patterns',
+      component: () => import('@/views/PublicPatternsView.vue'),
+      meta: { title: '图纸广场' },
+    },
+    {
+      path: '/patterns/:id(\\d+)',
+      name: 'pattern-detail',
+      component: () => import('@/views/PatternDetailView.vue'),
+      meta: { title: '图纸详情' },
+    },
+    {
+      path: '/mine',
+      name: 'mine',
+      component: () => import('@/views/MyPatternsView.vue'),
+      meta: { auth: true, title: '我的图纸' },
+    },
+    {
+      // 新建和编辑共用一条路由：第一次保存后 /editor → /editor/12 不会重新挂载组件
+      path: '/editor/:id(\\d+)?',
+      name: 'editor',
+      component: () => import('@/views/EditorView.vue'),
+      meta: { auth: true, fullscreen: true, title: '编辑图纸' },
+    },
+    {
+      path: '/:pathMatch(.*)*',
+      name: 'not-found',
+      component: () => import('@/views/NotFoundView.vue'),
+      meta: { title: '页面不存在' },
+    },
+  ],
+})
+
+router.beforeEach(async (to) => {
+  const auth = useAuthStore()
+  if (to.meta.auth && !auth.isLoggedIn) {
+    return { name: 'login', query: { redirect: to.fullPath } }
+  }
+  if (to.name === 'login' && auth.isLoggedIn) {
+    return { path: (to.query.redirect as string) || '/mine' }
+  }
+})
+
+router.afterEach((to) => {
+  document.title = to.meta.title ? `${to.meta.title} · 拼豆社区` : '拼豆社区'
+})
+
+export default router

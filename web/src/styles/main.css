@@ -1,0 +1,98 @@
+:root {
+  /* 主色：偏暖的珊瑚红，接近拼豆里常见的红色豆子 */
+  --el-color-primary: #d94f3a;
+  --el-color-primary-light-3: #e5846f;
+  --el-color-primary-light-5: #eca797;
+  --el-color-primary-light-7: #f4cac0;
+  --el-color-primary-light-8: #f7dcd5;
+  --el-color-primary-light-9: #fbede9;
+  --el-color-primary-dark-2: #b33f2d;
+
+  --app-bg: #f7f5f1;
+  --app-surface: #ffffff;
+  --app-border: #e8e4dc;
+  --app-text: #2b2a28;
+  --app-text-2: #6f6a61;
+  --app-header-h: 56px;
+  --app-board-bg: #eceae5;
+
+  color: var(--app-text);
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--app-bg);
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.page {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+
+.page-head h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: 0.5px;
+}
+
+.panel {
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: 10px;
+}
+
+.muted {
+  color: var(--app-text-2);
+}
+
+.pager {
+  display: flex;
+  justify-content: center;
+  margin-top: 24px;
+}
+
+/* 色块：调色板、用色表通用 */
+.swatch {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.15);
+  vertical-align: middle;
+  flex: none;
+}
+
+@media (max-width: 640px) {
+  .page {
+    padding: 16px 12px;
+  }
+}

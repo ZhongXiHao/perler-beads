@@ -1,0 +1,284 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { CopyDocument, Edit } from '@element-plus/icons-vue'
+import { getPattern, getPatternColors } from '@/api/pattern'
+import { hasCode } from '@/api/http'
+import type { ColorUsage, PatternDetail, PatternStatus } from '@/types/api'
+import { decodeGrid } from '@/utils/grid'
+import { formatTime, STATUS_TAG, STATUS_TEXT } from '@/utils/format'
+import { useAuthStore } from '@/stores/auth'
+import PatternCanvas from '@/components/PatternCanvas.vue'
+
+const route = useRoute()
+const router = useRouter()
+const auth = useAuthStore()
+
+const pattern = ref<PatternDetail | null>(null)
+const grid = shallowRef<Uint8Array>(new Uint8Array(0))
+const usage = ref<ColorUsage | null>(null)
+const loading = ref(true)
+const notFound = ref(false)
+const showGrid = ref(true)
+const showCodes = ref(true)
+
+const isOwner = computed(() => !!pattern.value && auth.me?.id === pattern.value.author.id)
+const purchaseTotal = computed(() => usage.value?.items.reduce((s, i) => s + i.purchase, 0) ?? 0)
+
+async function load(id: number) {
+  loading.value = true
+  notFound.value = false
+  pattern.value = null
+  usage.value = null
+  try {
+    // 详情和用色统计并行请求
+    const [p, u] = await Promise.all([
+      getPattern(id, { quiet: ['PATTERN_NOT_FOUND'] }),
+      getPatternColors(id, { quiet: ['PATTERN_NOT_FOUND'] }),
+      auth.ensureMe(),
+    ])
+    grid.value = decodeGrid(p.grid)
+    pattern.value = p
+    usage.value = u
+  } catch (e) {
+    if (hasCode(e, 'PATTERN_NOT_FOUND')) notFound.value = true
+  } finally {
+    loading.value = false
+  }
+}
+
+watch(
+  () => route.params.id,
+  (id) => {
+    if (id) load(Number(id))
+  },
+  { immediate: true },
+)
+
+async function copyList() {
+  if (!usage.value || !pattern.value) return
+  const lines = [
+    `${pattern.value.title}（${pattern.value.width} × ${pattern.value.height}，${pattern.value.brand}）`,
+    ...usage.value.items.map((i) => `${i.code}\t用量 ${i.count}\t建议购买 ${i.purchase}`),
+    `合计\t用量 ${usage.value.beadCount}\t建议购买 ${purchaseTotal.value}`,
+  ]
+  try {
+    await navigator.clipboard.writeText(lines.join('\n'))
+    ElMessage.success('采购清单已复制')
+  } catch {
+    ElMessage.error('复制失败，浏览器不允许访问剪贴板')
+  }
+}
+</script>
+
+<template>
+  <div class="page">
+    <el-skeleton v-if="loading" :rows="8" animated />
+
+    <el-result v-else-if="notFound" icon="info" title="图纸暂不可见" sub-title="它可能已被作者撤回或删除">
+      <template #extra>
+        <el-button type="primary" @click="router.push('/patterns')">去图纸广场看看</el-button>
+      </template>
+    </el-result>
+
+    <template v-else-if="pattern">
+      <div class="page-head">
+        <div class="head-left">
+          <h1>{{ pattern.title }}</h1>
+          <el-tag v-if="pattern.status !== 'PUBLISHED'" :type="STATUS_TAG[pattern.status as PatternStatus]">
+            {{ STATUS_TEXT[pattern.status as PatternStatus] }}（仅自己可见）
+          </el-tag>
+        </div>
+        <el-button v-if="isOwner" type="primary" :icon="Edit" @click="router.push({ name: 'editor', params: { id: pattern.id } })">
+          编辑
+        </el-button>
+      </div>
+
+      <div class="layout">
+        <div class="canvas-box panel">
+          <PatternCanvas
+            :width="pattern.width"
+            :height="pattern.height"
+            :grid="grid"
+            :palette="pattern.palette"
+            :show-grid="showGrid"
+            :show-codes="showCodes"
+          />
+          <div class="canvas-opts">
+            <el-checkbox v-model="showGrid" size="small">网格线</el-checkbox>
+            <el-checkbox v-model="showCodes" size="small">色号</el-checkbox>
+            <span class="muted hint">滚轮缩放，拖动平移</span>
+          </div>
+        </div>
+
+        <aside class="side">
+          <div class="panel info">
+            <dl>
+              <dt>作者</dt>
+              <dd>{{ pattern.author.nickName }}</dd>
+              <dt>尺寸</dt>
+              <dd>{{ pattern.width }} × {{ pattern.height }}</dd>
+              <dt>品牌</dt>
+              <dd>{{ pattern.brand }} · {{ pattern.beadSize === 'MINI' ? '迷你 2.6mm' : '标准 5mm' }}</dd>
+              <dt>豆子</dt>
+              <dd>{{ pattern.beadCount }} 颗 · {{ pattern.colorCount }} 色</dd>
+              <dt>收藏</dt>
+              <dd>{{ pattern.favorites }}</dd>
+              <dt>创建</dt>
+              <dd>{{ formatTime(pattern.createTime) }}</dd>
+              <dt>更新</dt>
+              <dd>{{ formatTime(pattern.updateTime) }}</dd>
+            </dl>
+          </div>
+
+          <div class="panel usage">
+            <div class="usage-head">
+              <h3>用色统计与采购清单</h3>
+              <el-button size="small" :icon="CopyDocument" :disabled="!usage?.items.length" @click="copyList">
+                复制
+              </el-button>
+            </div>
+            <el-table :data="usage?.items ?? []" size="small" max-height="420" empty-text="这张图纸还没有豆子">
+              <el-table-column label="色号" min-width="90">
+                <template #default="{ row }">
+                  <span class="color-cell">
+                    <span class="swatch" :style="{ background: row.hex }" />
+                    {{ row.code }}
+                  </span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="count" label="用量" align="right" width="70" />
+              <el-table-column prop="purchase" label="建议购买" align="right" width="90" />
+            </el-table>
+            <div v-if="usage?.items.length" class="usage-foot">
+              <span>合计 {{ usage.items.length }} 色</span>
+              <span>用量 {{ usage.beadCount }} · 建议购买 {{ purchaseTotal }}</span>
+            </div>
+            <p class="muted note">建议购买量按用量多备 5% 并向上取整。</p>
+          </div>
+        </aside>
+      </div>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.head-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.head-left h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 20px;
+  align-items: start;
+}
+
+.canvas-box {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--app-header-h) - 130px);
+  min-height: 420px;
+}
+
+.canvas-box > :first-child {
+  flex: 1;
+  min-height: 0;
+}
+
+.canvas-opts {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 6px 14px;
+  border-top: 1px solid var(--app-border);
+}
+
+.hint {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.info {
+  padding: 14px 18px;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: 48px 1fr;
+  gap: 8px 12px;
+  margin: 0;
+  font-size: 14px;
+}
+
+dt {
+  color: var(--app-text-2);
+}
+
+dd {
+  margin: 0;
+}
+
+.usage {
+  padding: 14px 18px;
+}
+
+.usage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.usage-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.color-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+.usage-foot {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.note {
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+
+@media (max-width: 900px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+  .canvas-box {
+    height: 60vh;
+    min-height: 300px;
+  }
+}
+</style>
