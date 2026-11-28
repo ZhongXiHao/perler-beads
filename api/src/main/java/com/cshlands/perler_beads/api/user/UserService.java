@@ -1,8 +1,8 @@
 package com.cshlands.perler_beads.api.user;
 
-import java.security.SecureRandom;
-import java.time.Duration;
-
+import com.cshlands.perler_beads.api.common.auth.LoginSessions;
+import com.cshlands.perler_beads.api.common.auth.LoginUser;
+import com.cshlands.perler_beads.api.common.exception.BizException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
@@ -10,9 +10,13 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import com.cshlands.perler_beads.api.common.auth.LoginSessions;
-import com.cshlands.perler_beads.api.common.auth.LoginUser;
-import com.cshlands.perler_beads.api.common.exception.BizException;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Service
 public class UserService {
@@ -100,11 +104,18 @@ public class UserService {
         return new LoginUser(user.getId(), user.getNickName(), user.getIcon(), user.getRole());
     }
 
-    public UserVO getUserById(Long userId) {
-        User user = userMapper.selectById(userId);
-        if (user == null) {
-            throw new BizException(UserErrorCode.USER_NOT_FOUND);
+    /**
+     * 按 id 批量查用户的公开信息（id、昵称、头像），供其他模块补全作者等信息，用一次 IN 查询避免 N+1。
+     * <p>
+     * 返回 id → 用户；查不到的 id 不在结果里，缺失怎么处理由调用方决定。
+     * 传入空集合时直接返回空 Map：批量查询收到空输入不是错误，也避免生成非法的 IN ()。
+     */
+    public Map<Long, UserVO> getBriefByIds(Collection<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return Map.of();
         }
-        return new UserVO(user.getId(), user.getNickName(), user.getIcon());
+        return userMapper.selectByIds(List.copyOf(new LinkedHashSet<>(userIds))).stream()
+                .map(UserVO::fromUser)
+                .collect(Collectors.toMap(UserVO::id, u -> u));
     }
 }

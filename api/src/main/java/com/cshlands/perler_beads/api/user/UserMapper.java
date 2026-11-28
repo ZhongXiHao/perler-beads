@@ -1,9 +1,8 @@
 package com.cshlands.perler_beads.api.user;
 
-import org.apache.ibatis.annotations.Insert;
-import org.apache.ibatis.annotations.Mapper;
-import org.apache.ibatis.annotations.Options;
-import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.*;
+
+import java.util.List;
 
 @Mapper
 interface UserMapper {
@@ -15,10 +14,11 @@ interface UserMapper {
     @Options(useGeneratedKeys = true, keyProperty = "id")
     int insert(User user);
 
-    /** 注册时建一行默认的 user_info，与 user 一对一。 */
+    /**
+     * 注册时建一行默认的 user_info，与 user 一对一。
+     */
     @Insert("INSERT INTO user_info (user_id) VALUES (#{userId})")
     int insertInfo(long userId);
 
-    @Select("SELECT id, phone, nick_name, icon, role, create_time, update_time FROM user WHERE id = #{id}")
-    User selectById(Long id);
+    List<User> selectByIds(@Param("userIds") List<Long> userIds);
 }

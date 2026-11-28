@@ -3,7 +3,10 @@ package com.cshlands.perler_beads.api.pattern;
 import com.cshlands.perler_beads.api.common.auth.LoginUser;
 import com.cshlands.perler_beads.api.common.auth.UserHolder;
 import com.cshlands.perler_beads.api.common.exception.BizException;
+import com.cshlands.perler_beads.api.common.page.PageQuery;
+import com.cshlands.perler_beads.api.common.page.PageResult;
 import com.cshlands.perler_beads.api.user.UserService;
+import com.cshlands.perler_beads.api.user.UserVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,7 +41,8 @@ class PatternService {
         }
         List<ColorVO> colors = getColors(patternDataRow.palette(), id);
 
-        return PatternVO.fromPattern(row, patternDataRow, colors, userService.getUserById(row.userId()));
+        UserVO author = requireAuthors(List.of(row.userId())).get(row.userId());
+        return PatternVO.fromPattern(row, patternDataRow, colors, author);
     }
 
     private List<ColorVO> getColors(String palette, Long id) {
@@ -301,5 +305,48 @@ class PatternService {
         items.sort(Comparator.comparingInt(ColorUsageItem::count).reversed()
                 .thenComparingInt(ColorUsageItem::colorId));
         return new ColorUsageVO(row.beadCount(), items);
+    }
+
+    /**
+     * 我的图纸：当前用户未删除的图纸，含草稿和平台下架，可按状态筛选；按 update_time 倒序。
+     * 只查 pattern 表，不碰 pattern_data。
+     */
+    PageResult<PatternSummaryVO> listMine(PageQuery query, PatternStatus status) {
+        long userId = UserHolder.require().id();
+        List<PatternSummaryVO> items = patternMapper.selectMine(userId, status, query.offset(), query.size())
+                .stream()
+                .map(PatternSummaryVO::from)
+                .toList();
+        return new PageResult<>(items, patternMapper.countMine(userId, status));
+    }
+
+    /**
+     * 公开列表：已发布的图纸，按 create_time 倒序。
+     * <p>
+     * 作者信息分两步查：先查出本页图纸，再按 user_id 用一次 IN 查询批量补全，不对每张图纸单独查（避免 N+1），
+     * 也不在图纸的 SQL 里 join user 表（user 表属于 user 模块）。
+     */
+    PageResult<PatternListItemVO> listPublished(PageQuery query) {
+        List<PatternSummaryRow> rows = patternMapper.selectByStatus(PatternStatus.PUBLISHED, query.offset(), query.size());
+        Map<Long, UserVO> authors = requireAuthors(rows.stream().map(PatternSummaryRow::userId).toList());
+        List<PatternListItemVO> items = rows.stream()
+                .map(row -> PatternListItemVO.from(row, authors.get(row.userId())))
+                .toList();
+        return new PageResult<>(items, patternMapper.countByStatus(PatternStatus.PUBLISHED));
+    }
+
+    /**
+     * 批量查作者，任何一个查不到都报错：图纸的 user_id 一定来自已注册用户，查不到说明数据坏了，
+     * 不能返回 author 为 null 的图纸让前端崩掉。空列表直接返回空 Map。
+     */
+    private Map<Long, UserVO> requireAuthors(Collection<Long> userIds) {
+        Set<Long> ids = new HashSet<>(userIds);
+        Map<Long, UserVO> authors = userService.getBriefByIds(ids);
+        if (authors.size() != ids.size()) {
+            Set<Long> missing = new HashSet<>(ids);
+            missing.removeAll(authors.keySet());
+            throw new IllegalStateException("图纸作者不存在，user_id=" + missing);
+        }
+        return authors;
     }
 }

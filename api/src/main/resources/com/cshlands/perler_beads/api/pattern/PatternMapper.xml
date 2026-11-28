@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.cshlands.perler_beads.api.pattern.PatternMapper">
+
+    <!-- 列表要的列，顺序必须和 PatternSummaryRow 的构造器参数一致。只查 pattern 表，不碰 pattern_data 的 BLOB -->
+    <sql id="summaryColumns">
+        id, user_id, title, width, height, bead_count, color_count, favorites, ref_count,
+        status, thumbnail_url, create_time, update_time
+    </sql>
+
     <insert id="insertColors">
         INSERT INTO pattern_color (pattern_id, color_id, cnt) VALUES
         <foreach collection="colors" item="color" separator=",">
@@ -18,4 +25,42 @@
         WHERE id = #{id} AND user_id = #{userId} AND status = #{from} AND deleted = 0
         <if test='requireNonEmpty'>AND bead_count &gt; 0</if>
     </update>
+
+    <!-- 我的图纸：查询和计数共用同一段条件，保证 total 和 items 的范围一致 -->
+    <sql id="mineWhere">
+        WHERE user_id = #{userId} AND deleted = 0
+        <if test="status != null">AND status = #{status}</if>
+    </sql>
+
+    <!-- id 作为第二排序键：时间相同（DATETIME 精度到秒）时顺序也固定，翻页不会重复或漏掉 -->
+    <select id="selectMine" resultType="com.cshlands.perler_beads.api.pattern.PatternSummaryRow">
+        SELECT <include refid="summaryColumns"/>
+        FROM pattern
+        <include refid="mineWhere"/>
+        ORDER BY update_time DESC, id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countMine" resultType="long">
+        SELECT COUNT(*) FROM pattern
+        <include refid="mineWhere"/>
+    </select>
+
+    <!-- 按状态查所有人的图纸（公开列表传 PUBLISHED）。按 create_time 倒序，能用上索引 idx_status_time (status, create_time) -->
+    <sql id="statusWhere">
+        WHERE status = #{status} AND deleted = 0
+    </sql>
+
+    <select id="selectByStatus" resultType="com.cshlands.perler_beads.api.pattern.PatternSummaryRow">
+        SELECT <include refid="summaryColumns"/>
+        FROM pattern
+        <include refid="statusWhere"/>
+        ORDER BY create_time DESC, id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countByStatus" resultType="long">
+        SELECT COUNT(*) FROM pattern
+        <include refid="statusWhere"/>
+    </select>
 </mapper>

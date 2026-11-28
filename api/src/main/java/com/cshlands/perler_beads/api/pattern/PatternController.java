@@ -3,6 +3,8 @@ package com.cshlands.perler_beads.api.pattern;
 import java.net.URI;
 
 import com.cshlands.perler_beads.api.common.auth.PublicApi;
+import com.cshlands.perler_beads.api.common.page.PageQuery;
+import com.cshlands.perler_beads.api.common.page.PageResult;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -67,5 +69,25 @@ class PatternController {
     @GetMapping("/{id}/colors")
     ColorUsageVO getColorUsage(@PathVariable long id) {
         return patternService.getColorUsage(id);
+    }
+
+    /**
+     * 我的图纸：含草稿和平台下架，可按 status 筛选，按更新时间倒序。
+     * page 从 1 开始，size 默认 20、最大 50，越界时自动规整。
+     * 路径 /mine 是写死的，Spring 会优先于 /{id} 匹配，两者不冲突。
+     */
+    @GetMapping("/mine")
+    PageResult<PatternSummaryVO> listMine(@RequestParam(required = false) Integer page,
+                                          @RequestParam(required = false) Integer size,
+                                          @RequestParam(required = false) PatternStatus status) {
+        return patternService.listMine(PageQuery.of(page, size), status);
+    }
+
+    /** 公开图纸列表：只含已发布，按创建时间倒序，带作者信息。分页规则同「我的图纸」。 */
+    @PublicApi
+    @GetMapping
+    PageResult<PatternListItemVO> listPublished(@RequestParam(required = false) Integer page,
+                                                @RequestParam(required = false) Integer size) {
+        return patternService.listPublished(PageQuery.of(page, size));
     }
 }

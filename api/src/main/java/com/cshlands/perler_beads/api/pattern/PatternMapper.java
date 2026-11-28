@@ -70,4 +70,21 @@ interface PatternMapper {
      */
     @Update("UPDATE pattern SET deleted = 1 WHERE id = #{id} AND user_id = #{userId} AND deleted = 0")
     int softDelete(@Param("id") Long id, @Param("userId") Long userId);
+
+    /** 我的图纸：某用户未删除的图纸，status 为 null 时不筛选；按 update_time、id 倒序。SQL 在 XML 里。 */
+    List<PatternSummaryRow> selectMine(@Param("userId") Long userId, @Param("status") PatternStatus status,
+                                       @Param("offset") int offset, @Param("limit") int limit);
+
+    /** 和 selectMine 同一套条件的总数。 */
+    long countMine(@Param("userId") Long userId, @Param("status") PatternStatus status);
+
+    /**
+     * 所有人的、指定状态且未删除的图纸，按 create_time、id 倒序。
+     * 只表达「怎么查」；「公开列表只看已发布」这条业务规则在 PatternService.listPublished 里。
+     */
+    List<PatternSummaryRow> selectByStatus(@Param("status") PatternStatus status,
+                                           @Param("offset") int offset, @Param("limit") int limit);
+
+    /** 和 selectByStatus 同一套条件的总数。 */
+    long countByStatus(@Param("status") PatternStatus status);
 }
