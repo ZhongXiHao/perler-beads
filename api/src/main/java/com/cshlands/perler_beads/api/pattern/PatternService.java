@@ -27,16 +27,8 @@ class PatternService {
 
     PatternVO getDetail(Long patternId) {
         PatternRow row = patternMapper.selectPatternById(patternId);
-        if (row == null || row.deleted() != 0) {
-            throw new BizException(PatternErrorCode.PATTERN_NOT_FOUND);
-        }
-
         // 图纸可见性
-        LoginUser viewer = UserHolder.get();   // 公开接口，可能为 null
-        boolean isAuthor = viewer != null && Objects.equals(viewer.id(), row.userId());
-        if (row.status() != PatternStatus.PUBLISHED && !isAuthor) {
-            throw new BizException(PatternErrorCode.PATTERN_NOT_FOUND);
-        }
+        requireVisible(row);
 
         Long id = row.id();
         PatternDataRow patternDataRow = patternMapper.selectPatternDataById(id);
@@ -44,8 +36,13 @@ class PatternService {
             // pattern 和 pattern_data 在同一个事务里写入，查不到说明数据本身坏了，不是客户端的错
             throw new IllegalStateException("图纸 " + id + " 缺少 pattern_data");
         }
+        List<ColorVO> colors = getColors(patternDataRow.palette(), id);
+
+        return PatternVO.fromPattern(row, patternDataRow, colors, userService.getUserById(row.userId()));
+    }
+
+    private List<ColorVO> getColors(String palette, Long id) {
         // 将 JSON 字符串解析成 List<Integer>，比如 "[142, 190]" -> List.of(142, 190)
-        String palette = patternDataRow.palette();
         List<Integer> paletteList;
         try {
             paletteList = jsonMapper.readValue(palette, PALETTE_TYPE);
@@ -61,9 +58,19 @@ class PatternService {
                     + "，查到的色号=" + byId.keySet());
         }
         // 必须按 palette 原顺序排列：前端用 palette[v - 1] 取格子颜色
-        List<ColorVO> colors = paletteList.stream().map(byId::get).toList();
+        return paletteList.stream().map(byId::get).toList();
+    }
 
-        return PatternVO.fromPattern(row, patternDataRow, colors, userService.getUserById(row.userId()));
+    private static void requireVisible(PatternRow row) {
+        if (row == null || row.deleted() != 0) {
+            throw new BizException(PatternErrorCode.PATTERN_NOT_FOUND);
+        }
+
+        LoginUser viewer = UserHolder.get();   // 公开接口，可能为 null
+        boolean isAuthor = viewer != null && Objects.equals(viewer.id(), row.userId());
+        if (row.status() != PatternStatus.PUBLISHED && !isAuthor) {
+            throw new BizException(PatternErrorCode.PATTERN_NOT_FOUND);
+        }
     }
 
     @Transactional
@@ -126,10 +133,10 @@ class PatternService {
         Set<Integer> seen = new HashSet<>(palette.size());
         for (Integer colorId : palette) {
             if (!colorSet.contains(colorId)) {
-                throw new BizException(PatternErrorCode.PATTERN_PALETTE_INVALID, "调色板中包含不存在的颜色 id " + colorId + "，或不属于品牌 " + brand);
+                throw new BizException(PatternErrorCode.PATTERN_PALETTE_INVALID, "调色板中包含不存在的色号 id " + colorId + "，或不属于品牌 " + brand);
             }
             if (!seen.add(colorId)) {
-                throw new BizException(PatternErrorCode.PATTERN_PALETTE_INVALID, "调色板中包含重复的颜色 id " + colorId);
+                throw new BizException(PatternErrorCode.PATTERN_PALETTE_INVALID, "调色板中包含重复的色号 id " + colorId);
             }
         }
         return counts;
@@ -258,5 +265,41 @@ class PatternService {
                     : PatternErrorCode.PATTERN_NOT_FOUND);
         }
         return row;
+    }
+
+    /**
+     * 用色统计和采购清单，可见性同图纸详情。
+     * <p>
+     * 只读 pattern_color（实际用到的颜色），不读 pattern_data：统计用不到 grid，没画上去的 palette 颜色也不该进采购清单。
+     */
+    ColorUsageVO getColorUsage(long patternId) {
+        PatternRow row = patternMapper.selectPatternById(patternId);
+        requireVisible(row);
+
+        Long id = row.id();
+        Map<Integer, Integer> counts = patternMapper.selectPatternColorsById(id).stream()
+                .collect(Collectors.toMap(PatternColorRow::colorId, PatternColorRow::cnt));
+        if (counts.isEmpty()) {
+            // 空图纸没有用色记录；也避免 getColorsByIds 收到空列表生成非法的 IN ()
+            return new ColorUsageVO(row.beadCount(), List.of());
+        }
+
+        List<ColorVO> colors = colorService.getColorsByIds(List.copyOf(counts.keySet()));
+        if (colors.size() != counts.size()) {
+            // pattern_color 里的色号在色卡里查不到，说明数据坏了，不能悄悄少算
+            throw new IllegalStateException("图纸 " + id + " 的用色记录中有不存在的色号，用色=" + counts.keySet()
+                    + "，查到的色号=" + colors.stream().map(ColorVO::id).toList());
+        }
+
+        List<ColorUsageItem> items = new ArrayList<>(colors.size());
+        for (ColorVO color : colors) {
+            int count = counts.get(color.id());
+            // 多备 5%，在接口里计算，不存库
+            int purchase = (int) Math.ceil(count * 1.05);
+            items.add(ColorUsageItem.from(color, count, purchase));
+        }
+        items.sort(Comparator.comparingInt(ColorUsageItem::count).reversed()
+                .thenComparingInt(ColorUsageItem::colorId));
+        return new ColorUsageVO(row.beadCount(), items);
     }
 }

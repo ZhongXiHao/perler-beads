@@ -61,4 +61,11 @@ class PatternController {
         patternService.delete(id);
         return ResponseEntity.noContent().build();
     }
+
+    /** 用色统计和采购清单（多备 5%），可见性同图纸详情。 */
+    @PublicApi
+    @GetMapping("/{id}/colors")
+    ColorUsageVO getColorUsage(@PathVariable long id) {
+        return patternService.getColorUsage(id);
+    }
 }

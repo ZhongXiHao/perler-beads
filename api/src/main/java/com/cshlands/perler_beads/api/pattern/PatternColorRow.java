@@ -1,10 +1,12 @@
 package com.cshlands.perler_beads.api.pattern;
 
+import java.time.Instant;
+
 record PatternColorRow(
         Long patternId,
         Integer colorId,
         Integer cnt,
-        String createTime,
-        String updateTime
+        Instant createTime,
+        Instant updateTime
 ) {
 }

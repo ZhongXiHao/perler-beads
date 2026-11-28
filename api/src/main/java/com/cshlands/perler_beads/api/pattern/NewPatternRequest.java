@@ -32,7 +32,7 @@ record NewPatternRequest(
         @NotNull(message = "调色板不能为空")
         @Size(min = 1, max = 255, message = "调色板必须有 1 到 255 种颜色")
         List<@NotNull(message = "调色板中的颜色不能为空")
-        @Positive(message = "调色板中的颜色 id 必须是正整数") Integer> palette,
+        @Positive(message = "调色板中的色号 id 必须是正整数") Integer> palette,
 
         @NotNull(message = "网格不能为空")
         @Size(min = 1, max = 65536, message = "网格最多 65536 格")
