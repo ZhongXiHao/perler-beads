@@ -32,12 +32,17 @@ interface PatternMapper {
      * <p>
      * WHERE 带上请求里的旧版本号，SET 把版本号加 1：版本号已被别人改过时匹配不到行，返回 0。
      * version + 1 也保证每次保存都一定改动这一行，内容完全没变时 update_time 照样刷新。
+     * <p>
+     * 最后一个条件守住「已发布的图纸不能是空图纸」：新内容为空时，只有图纸当前不是 published 状态才能保存。
+     * 写在 SQL 里而不只是 Java 里，是为了挡住「检查时还是草稿、更新前刚好被发布」的并发情况。
      */
     @Update("UPDATE pattern SET title = #{pattern.title}, width = #{pattern.width}, height = #{pattern.height}, " +
             "bead_size = #{pattern.beadSize}, brand = #{pattern.brand}, style = #{pattern.style}, " +
             "bead_count = #{pattern.beadCount}, color_count = #{pattern.colorCount}, version = version + 1 " +
-            "WHERE id = #{id} AND user_id = #{pattern.userId} AND version = #{pattern.version} AND deleted = 0")
-    int updatePattern(@Param("id") Long id, @Param("pattern") UpdatePattern pattern);
+            "WHERE id = #{id} AND user_id = #{pattern.userId} AND version = #{pattern.version} AND deleted = 0 " +
+            "AND (#{pattern.beadCount} > 0 OR status <> #{published})")
+    int updatePattern(@Param("id") Long id, @Param("pattern") UpdatePattern pattern,
+                      @Param("published") PatternStatus published);
 
     @Update("UPDATE pattern_data SET palette = #{palette}, grid = #{grid} WHERE pattern_id = #{id}")
     int updatePatternData(@Param("id") Long id,
@@ -46,4 +51,16 @@ interface PatternMapper {
 
     @Delete("DELETE FROM pattern_color WHERE pattern_id = #{patternId}")
     int deletePatternColors(@Param("patternId") Long patternId);
+
+    /**
+     * 状态流转：只有当前状态等于 from 时才改成 to。
+     * <p>
+     * 条件写「从哪个状态来」而不是「不等于目标状态」：后者对 OFF_SHELF 也成立，
+     * 并发时会把刚被平台下架的图纸重新发布出去。不改 version，版本号只保护内容。
+     * <p>
+     * requireNonEmpty 为 true 时（发布）额外要求 bead_count > 0，挡住「检查时不为空、更新前刚被保存成空图纸」的并发情况。
+     */
+    int updateStatus(@Param("id") Long id, @Param("userId") Long userId,
+                     @Param("from") PatternStatus from, @Param("to") PatternStatus to,
+                     @Param("requireNonEmpty") boolean requireNonEmpty);
 }

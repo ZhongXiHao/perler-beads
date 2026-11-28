@@ -54,6 +54,8 @@ class PatternUpdateIntegrationTest {
     private JdbcTemplate jdbc;
     @Autowired
     private JsonMapper json;
+    @Autowired
+    private PatternMapper patternMapper;
 
     private String authorToken;
     private String otherToken;
@@ -154,6 +156,37 @@ class PatternUpdateIntegrationTest {
         update(authorToken, body)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("PUBLISHED"));
+    }
+
+    @Test
+    void draftCanBeSavedEmpty() throws Exception {
+        update(authorToken, withVersion(content("empty-draft", 1, 1, List.of(1), new byte[]{0}), 0))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.beadCount").value(0))
+                .andExpect(jsonPath("$.status").value("DRAFT"));
+    }
+
+    @Test
+    void publishedCannotBeSavedEmpty() throws Exception {
+        setStatus(PatternStatus.PUBLISHED);
+
+        update(authorToken, withVersion(content("empty-published", 1, 1, List.of(1), new byte[]{0}), 0))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PATTERN_EMPTY"));
+        assertThat(dbTitleAndVersion()).isEqualTo(Map.of("title", TITLE_PREFIX + "original", "version", 0));
+    }
+
+    @Test
+    void updateSqlRefusesEmptyContentOnPublishedEvenIfJavaCheckWasBypassed() {
+        // 模拟并发：Java 检查时还是草稿，UPDATE 之前刚被发布。SQL 条件本身要挡住空内容
+        setStatus(PatternStatus.PUBLISHED);
+        UpdatePattern empty = new UpdatePattern(1L, TITLE_PREFIX + "race-empty", 1, 1,
+                BeadSize.STANDARD, "MARD", PatternStyle.UNCATEGORIZED, 0, 0, 0);
+
+        int rows = patternMapper.updatePattern(patternId, empty, PatternStatus.PUBLISHED);
+
+        assertThat(rows).isZero();
+        assertThat(dbTitleAndVersion()).isEqualTo(Map.of("title", TITLE_PREFIX + "original", "version", 0));
     }
 
     @Test

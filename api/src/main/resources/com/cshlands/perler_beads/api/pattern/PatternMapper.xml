@@ -12,4 +12,10 @@
         INSERT INTO pattern_data (pattern_id, palette, grid, grid_format)
         VALUES (#{patternId}, #{palette}, #{grid}, 1)
     </insert>
+
+    <update id="updateStatus">
+        UPDATE pattern SET status = #{to}
+        WHERE id = #{id} AND user_id = #{userId} AND status = #{from} AND deleted = 0
+        <if test='requireNonEmpty'>AND bead_count &gt; 0</if>
+    </update>
 </mapper>

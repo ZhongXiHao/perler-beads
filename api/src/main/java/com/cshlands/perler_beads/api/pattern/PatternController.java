@@ -40,6 +40,18 @@ class PatternController {
      */
     @PutMapping("/{id}")
     PatternVO update(@PathVariable long id, @Valid @RequestBody UpdatePatternRequest request) {
-        return patternService.update(id,request);
+        return patternService.update(id, request);
+    }
+
+    /** 发布：DRAFT → PUBLISHED。已发布时幂等返回 200。 */
+    @PostMapping("/{id}/publish")
+    PatternVO publish(@PathVariable long id) {
+        return patternService.publish(id);
+    }
+
+    /** 作者撤回：PUBLISHED → DRAFT。已是草稿时幂等返回 200。 */
+    @PostMapping("/{id}/unpublish")
+    PatternVO unpublish(@PathVariable long id) {
+        return patternService.unpublish(id);
     }
 }

@@ -151,13 +151,18 @@ class PatternService {
 
         int[] counts = validateGrid(request);
         int beadCount = request.grid().length - counts[0]; // 非空格子数量
+        // 已发布的图纸不能是空图纸：想清空就先撤回成草稿
+        if (beadCount == 0 && row.status() == PatternStatus.PUBLISHED) {
+            throw new BizException(PatternErrorCode.PATTERN_EMPTY, "已发布的图纸不能保存为空图纸，请先撤回");
+        }
         List<PatternColor> usages = calculateUsage(counts, request.palette());
         int colorCount = usages.size();
 
         UpdatePattern pattern = UpdatePattern.fromRequest(request, row.userId(), beadCount, colorCount);
-        // 真正的并发保护在 UPDATE 的 WHERE version = ? 上。上面已确认图纸存在、是作者、版本一致，
-        // 这里还影响 0 行，说明在检查和更新之间有别的请求抢先保存或删除了这张图纸
-        if (patternMapper.updatePattern(patternId, pattern) == 0) {
+        // 真正的并发保护在 UPDATE 的 WHERE 上。上面已确认图纸存在、是作者、版本一致，这里还影响 0 行，
+        // 说明在检查和更新之间有别的请求抢先保存、删除或发布（且新内容为空）了这张图纸。
+        // 不再细分原因：事务里重新查询读到的是快照，分不准；统一让用户刷新后重试，刷新后会看到准确的提示
+        if (patternMapper.updatePattern(patternId, pattern, PatternStatus.PUBLISHED) == 0) {
             throw new BizException(PatternErrorCode.PATTERN_VERSION_CONFLICT);
         }
 
@@ -168,6 +173,50 @@ class PatternService {
             patternMapper.insertColors(patternId, usages);
         }
         // UPDATE 会清空 MyBatis 一级缓存，这里查到的是更新后的数据
+        return getDetail(patternId);
+    }
+
+    /** 发布：DRAFT → PUBLISHED。已发布时幂等返回，平台下架时 409，空图纸 409 PATTERN_EMPTY。 */
+    PatternVO publish(long patternId) {
+        return transition(patternId, PatternStatus.DRAFT, PatternStatus.PUBLISHED);
+    }
+
+    /** 作者撤回：PUBLISHED → DRAFT。已是草稿时幂等返回，平台下架时 409。 */
+    PatternVO unpublish(long patternId) {
+        return transition(patternId, PatternStatus.PUBLISHED, PatternStatus.DRAFT);
+    }
+
+    /**
+     * 作者可做的状态流转（from → to），发布和撤回共用。
+     * <p>
+     * 不需要 @Transactional：只有一条 UPDATE，本身是原子的；不在事务里时每次 Mapper 调用都是新的 SqlSession，
+     * 影响 0 行后重新加载一定能读到最新状态。
+     */
+    private PatternVO transition(long patternId, PatternStatus from, PatternStatus to) {
+        PatternRow row = loadForWrite(patternId);
+        if (row.status() == to) {
+            return getDetail(patternId);   // 已经是目标状态：幂等，前端重复点击不报错
+        }
+        if (row.status() != from) {
+            // 第一期只剩 OFF_SHELF 会走到这里：平台下架只能由平台恢复
+            throw new BizException(PatternErrorCode.PATTERN_STATUS_INVALID);
+        }
+        // 已发布的图纸不能是空图纸
+        boolean requireNonEmpty = to == PatternStatus.PUBLISHED;
+        if (requireNonEmpty && row.beadCount() == 0) {
+            throw new BizException(PatternErrorCode.PATTERN_EMPTY);
+        }
+        if (patternMapper.updateStatus(patternId, row.userId(), from, to, requireNonEmpty) == 0) {
+            // 检查之后、更新之前，状态被别的请求改了、图纸被删了或被保存成了空图纸：重新判断一次
+            PatternRow now = loadForWrite(patternId);   // 被删了在这里抛 404
+            if (now.status() == to) {
+                return getDetail(patternId);           // 并发的同一操作：仍然幂等
+            }
+            if (requireNonEmpty && now.status() == from && now.beadCount() == 0) {
+                throw new BizException(PatternErrorCode.PATTERN_EMPTY);
+            }
+            throw new BizException(PatternErrorCode.PATTERN_STATUS_INVALID);
+        }
         return getDetail(patternId);
     }
 
