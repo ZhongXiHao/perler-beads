@@ -66,13 +66,9 @@ class PatternService {
     }
 
     private static void requireVisible(PatternRow row) {
-        if (row == null || row.deleted() != 0) {
-            throw new BizException(PatternErrorCode.PATTERN_NOT_FOUND);
-        }
-
         LoginUser viewer = UserHolder.get();   // 公开接口，可能为 null
-        boolean isAuthor = viewer != null && Objects.equals(viewer.id(), row.userId());
-        if (row.status() != PatternStatus.PUBLISHED && !isAuthor) {
+        Long viewerId = viewer == null ? null : viewer.id();
+        if (!PatternVisibility.canView(row, viewerId)) {
             throw new BizException(PatternErrorCode.PATTERN_NOT_FOUND);
         }
     }

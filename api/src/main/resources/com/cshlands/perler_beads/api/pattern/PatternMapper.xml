@@ -63,4 +63,18 @@
         SELECT COUNT(*) FROM pattern
         <include refid="statusWhere"/>
     </select>
+
+    <select id="selectRefsByIds" resultType="com.cshlands.perler_beads.api.pattern.PatternRow">
+        SELECT * FROM pattern WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
+    <!-- 引用时的条件写进 UPDATE：挡住「检查时已发布，更新前刚被撤回或删除」。status 由 Service 传入，SQL 不写死编码 -->
+    <update id="incrementRefCount">
+        UPDATE pattern SET ref_count = ref_count + 1
+        WHERE id = #{patternId} AND status = #{status} AND deleted = 0
+        <if test="requiredAuthorId != null">AND user_id = #{requiredAuthorId}</if>
+    </update>
 </mapper>

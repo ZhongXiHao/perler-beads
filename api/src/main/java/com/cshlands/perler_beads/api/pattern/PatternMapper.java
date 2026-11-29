@@ -87,4 +87,15 @@ interface PatternMapper {
 
     /** 和 selectByStatus 同一套条件的总数。 */
     long countByStatus(@Param("status") PatternStatus status);
+
+    /** 按 id 批量查图纸，不过滤 deleted（帖子要区分「已删除」和「暂不可见」）。ids 不能为空。 */
+    List<PatternRow> selectRefsByIds(@Param("ids") List<Long> ids);
+
+    /** 帖子引用图纸：图纸必须是 status 状态（帖子传 PUBLISHED）、未删除；requiredAuthorId 不为 null 时还要求是该作者的图纸。 */
+    int incrementRefCount(@Param("patternId") long patternId, @Param("status") PatternStatus status,
+                          @Param("requiredAuthorId") Long requiredAuthorId);
+
+    /** 帖子删除时释放引用：不看图纸状态（撤回、删除后也要减），减到 0 为止。 */
+    @Update("UPDATE pattern SET ref_count = ref_count - 1 WHERE id = #{patternId} AND ref_count > 0")
+    int decrementRefCount(@Param("patternId") long patternId);
 }
