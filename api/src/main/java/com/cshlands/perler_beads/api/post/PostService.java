@@ -85,6 +85,32 @@ class PostService {
         return getDetail(post.getId());
     }
 
+    /**
+     * 软删除帖子，并释放它引用的图纸（被引用数减 1），两步在同一个事务里。重复删除返回 404，理由同图纸的删除。
+     * <p>
+     * 先 UPDATE 再 SELECT，和图纸的 loadForWrite（先查再改）相反：UPDATE 拿到行锁之后才有第一次查询，
+     * 读到的一定是最新状态；先查的话，影响 0 行后再查一次读到的是事务里的旧快照，分不清是不是刚被别人删了。
+     * 代价是不是作者的请求也会锁住这一行，直到事务结束。
+     */
+    @Transactional
+    void delete(long postId) {
+        long userId = UserHolder.require().id();
+        int affected = postMapper.softDelete(postId, userId);
+        PostRow row = postMapper.selectById(postId);
+        if (affected == 0) {
+            // 帖子对所有人可见，不需要隐藏它的存在：没删除就只可能是因为不是作者
+            throw new BizException(row == null || row.deleted() != 0
+                    ? PostErrorCode.POST_NOT_FOUND
+                    : PostErrorCode.POST_FORBIDDEN);
+        }
+        // 走到这里说明是这次请求把帖子从未删除变成已删除，并发的重复删除到不了这里，计数不会减两次。
+        // 计数已经是 0 时不再减，照常删除成功；抛异常时帖子的删除也一起回滚
+        if (row.patternId() != null) {
+            patternRefService.removeReference(row.patternId());
+        }
+        // TODO: 事务提交后（afterCommit）从热门榜移除，并删除 post:liked:{id}
+    }
+
     private static <T> T requireFound(Map<Long, T> byId, Long id, String what, Long postId) {
         T value = byId.get(id);
         if (value == null) {

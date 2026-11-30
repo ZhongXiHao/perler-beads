@@ -35,4 +35,11 @@ class PostController {
     PostVO get(@PathVariable long id) {
         return postService.getDetail(id);
     }
+
+    /** 软删除。返回 204；不存在或已删除 404，不是作者 403。 */
+    @DeleteMapping("/{id}")
+    ResponseEntity<Void> delete(@PathVariable long id) {
+        postService.delete(id);
+        return ResponseEntity.noContent().build();
+    }
 }
