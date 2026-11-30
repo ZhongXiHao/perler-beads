@@ -1,6 +1,8 @@
 package com.cshlands.perler_beads.api.post;
 
 import com.cshlands.perler_beads.api.common.auth.PublicApi;
+import com.cshlands.perler_beads.api.common.page.PageQuery;
+import com.cshlands.perler_beads.api.common.page.PageResult;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -41,5 +43,18 @@ class PostController {
     ResponseEntity<Void> delete(@PathVariable long id) {
         postService.delete(id);
         return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * 最新帖子列表，可按类型、作者筛选，按 id 倒序。每一项和帖子详情字段相同。
+     * page 从 1 开始，size 默认 20、最大 50，越界时自动规整。
+     */
+    @PublicApi
+    @GetMapping
+    PageResult<PostVO> list(@RequestParam(required = false) Integer page,
+                            @RequestParam(required = false) Integer size,
+                            @RequestParam(required = false) PostType type,
+                            @RequestParam(required = false) Long authorId) {
+        return postService.list(PageQuery.of(page, size), type, authorId);
     }
 }

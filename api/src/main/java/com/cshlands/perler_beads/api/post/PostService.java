@@ -3,6 +3,8 @@ package com.cshlands.perler_beads.api.post;
 import com.cshlands.perler_beads.api.common.auth.LoginUser;
 import com.cshlands.perler_beads.api.common.auth.UserHolder;
 import com.cshlands.perler_beads.api.common.exception.BizException;
+import com.cshlands.perler_beads.api.common.page.PageQuery;
+import com.cshlands.perler_beads.api.common.page.PageResult;
 import com.cshlands.perler_beads.api.pattern.PatternRefService;
 import com.cshlands.perler_beads.api.pattern.PatternRefVO;
 import com.cshlands.perler_beads.api.shop.ShopBriefVO;
@@ -16,8 +18,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -35,24 +40,7 @@ class PostService {
         if (row == null || row.deleted() != 0) {
             throw new BizException(PostErrorCode.POST_NOT_FOUND);
         }
-        LoginUser viewer = UserHolder.get();   // 公开接口，可能为 null
-        Long viewerId = viewer == null ? null : viewer.id();
-        // 帖子保存的关联 id 一定指向存在过的记录（图纸只做软删除，店铺不删除，用户不删除），
-        // 查不到说明数据坏了：抛异常返回 500，不能返回 null 让前端当成「没有关联」
-        PatternRefVO pattern = null;
-        if (row.patternId() != null) {
-            pattern = requireFound(patternRefService.getRefsByIds(List.of(row.patternId()), viewerId),
-                    row.patternId(), "图纸", row.id());
-        }
-        ShopBriefVO shop = null;
-        if (row.shopId() != null) {
-            shop = requireFound(shopService.getBriefByIds(List.of(row.shopId())), row.shopId(), "店铺", row.id());
-        }
-        UserVO author = requireFound(userService.getBriefByIds(List.of(row.userId())), row.userId(), "作者", row.id());
-
-        //TODO: 这里的 liked 要等 Redis 里有了点赞数据再改成从 Redis 里查，先写死 false 避免报错
-        boolean liked = false;
-        return PostVO.fromRow(row, author, pattern, shop, liked);
+        return toVOs(List.of(row), currentUserIdOrNull()).getFirst();
     }
 
     @Transactional
@@ -109,6 +97,45 @@ class PostService {
             patternRefService.removeReference(row.patternId());
         }
         // TODO: 事务提交后（afterCommit）从热门榜移除，并删除 post:liked:{id}
+    }
+
+    /** 最新帖子列表，type、authorId 为 null 时不按它筛选。 */
+    PageResult<PostVO> list(PageQuery query, PostType type, Long authorId) {
+        List<PostRow> rows = postMapper.selectByUserIdAndType(authorId, type, query.offset(), query.size());
+        return new PageResult<>(toVOs(rows, currentUserIdOrNull()), postMapper.countByUserIdAndType(authorId, type));
+    }
+
+    /**
+     * 批量补全作者、图纸卡片、店铺，保持 rows 的顺序。每种关联数据只查一次，不对每个帖子单独查（避免 N+1）。
+     * <p>
+     * 帖子保存的关联 id 一定指向存在过的记录（图纸只做软删除，店铺不删除，用户不删除），
+     * 查不到说明数据坏了：抛异常返回 500，不能返回 null 让前端当成「没有关联」。
+     *
+     * @param viewerId 当前用户的 id，匿名为 null
+     */
+    private List<PostVO> toVOs(List<PostRow> rows, Long viewerId) {
+        Map<Long, UserVO> authors = userService.getBriefByIds(collectIds(rows, PostRow::userId));
+        Map<Long, PatternRefVO> patterns = patternRefService.getRefsByIds(collectIds(rows, PostRow::patternId), viewerId);
+        Map<Long, ShopBriefVO> shops = shopService.getBriefByIds(collectIds(rows, PostRow::shopId));
+        return rows.stream().map(row -> {
+            UserVO author = requireFound(authors, row.userId(), "作者", row.id());
+            PatternRefVO pattern = row.patternId() == null ? null : requireFound(patterns, row.patternId(), "图纸", row.id());
+            ShopBriefVO shop = row.shopId() == null ? null : requireFound(shops, row.shopId(), "店铺", row.id());
+            // TODO: liked 等 Redis 里有了点赞数据，再改成用一次 pipeline 查完整页，先写死 false
+            boolean liked = false;
+            return PostVO.fromRow(row, author, pattern, shop, liked);
+        }).toList();
+    }
+
+    /** 取出某一列关联 id，去掉 null（没有关联）和重复。 */
+    private static Set<Long> collectIds(List<PostRow> rows, Function<PostRow, Long> column) {
+        return rows.stream().map(column).filter(Objects::nonNull).collect(Collectors.toSet());
+    }
+
+    /** 公开接口用：匿名访问时返回 null。 */
+    private static Long currentUserIdOrNull() {
+        LoginUser user = UserHolder.get();
+        return user == null ? null : user.id();
     }
 
     private static <T> T requireFound(Map<Long, T> byId, Long id, String what, Long postId) {
