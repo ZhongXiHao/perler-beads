@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cshlands.perler_beads.api.post.CommentMapper">
+    <!-- 顺序必须和 CommentRow 的构造器参数一致：MyBatis 按列的位置（不是列名）传给 record 的构造器，
+         顺序错了不报错，只会读错值 -->
+    <sql id="selectColumns">
+        id, post_id, user_id, content, deleted, create_time
+    </sql>
+
+    <select id="selectById" resultType="com.cshlands.perler_beads.api.post.CommentRow">
+        SELECT
+        <include refid="selectColumns"/>
+        FROM comment
+        WHERE id = #{commentId}
+    </select>
+
+    <!-- 查询和计数共用同一段条件，保证 total 和 items 的范围一致 -->
+    <sql id="selectByPostIdWhere">
+        WHERE post_id = #{postId} AND parent_id = 0 AND deleted = 0
+    </sql>
+
+    <!-- id 作为第二排序键：时间相同（DATETIME 精度到秒）时顺序也固定。
+         走索引 idx_post_parent_time (post_id, parent_id, create_time)，没有 filesort -->
+    <select id="selectByPostId" resultType="com.cshlands.perler_beads.api.post.CommentRow">
+        SELECT
+        <include refid="selectColumns"/>
+        FROM comment
+        <include refid="selectByPostIdWhere"/>
+        ORDER BY create_time ASC, id ASC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countByPostId" resultType="long">
+        SELECT COUNT(*) FROM comment
+        <include refid="selectByPostIdWhere"/>
+    </select>
+</mapper>
