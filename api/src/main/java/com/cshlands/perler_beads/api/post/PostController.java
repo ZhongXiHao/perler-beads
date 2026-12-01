@@ -3,6 +3,7 @@ package com.cshlands.perler_beads.api.post;
 import com.cshlands.perler_beads.api.common.auth.PublicApi;
 import com.cshlands.perler_beads.api.common.page.PageQuery;
 import com.cshlands.perler_beads.api.common.page.PageResult;
+import com.cshlands.perler_beads.api.user.UserVO;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -10,6 +11,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.net.URI;
+import java.util.List;
 
 @RestController
 @RequestMapping("/posts")
@@ -56,5 +58,24 @@ class PostController {
                             @RequestParam(required = false) PostType type,
                             @RequestParam(required = false) Long authorId) {
         return postService.list(PageQuery.of(page, size), type, authorId);
+    }
+
+    /** 点赞，幂等：已经点过赞也返回 200。帖子不存在或已删除 404。 */
+    @PutMapping("/{id}/like")
+    LikedVO like(@PathVariable long id) {
+        return postService.like(id);
+    }
+
+    /** 取消点赞，幂等：没点过赞也返回 200。帖子不存在或已删除 404。 */
+    @DeleteMapping("/{id}/like")
+    LikedVO unlike(@PathVariable long id) {
+        return postService.unlike(id);
+    }
+
+    /** 最早点赞的用户，最多 5 个，按点赞时间正序。 */
+    @PublicApi
+    @GetMapping("/{id}/likes")
+    List<UserVO> listLikers(@PathVariable long id) {
+        return postService.listLikers(id);
     }
 }

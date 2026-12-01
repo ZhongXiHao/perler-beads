@@ -12,9 +12,16 @@ import com.cshlands.perler_beads.api.shop.ShopService;
 import com.cshlands.perler_beads.api.user.UserService;
 import com.cshlands.perler_beads.api.user.UserVO;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -27,20 +34,24 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 class PostService {
+    private static final Logger log = LoggerFactory.getLogger(PostService.class);
+
     private final PatternRefService patternRefService;
     private final ShopService shopService;
     private final PostMapper postMapper;
     private final UserService userService;
+    private final StringRedisTemplate stringRedisTemplate;
 
     private static final Pattern IMAGE_URL =
             Pattern.compile("^/api/uploads/\\d{4}/\\d{2}/[0-9a-f]{32}\\.(jpg|png|webp)$");
 
+    /** 点赞明细：{@code post:liked:{postId}} → ZSET，member 是用户 id，score 是点赞时间戳（毫秒）。 */
+    static final String LIKED_KEY_PREFIX = "post:liked:";
+    /** 点赞用户列表最多返回几个。 */
+    private static final int MAX_LIKERS = 5;
+
     PostVO getDetail(long postId) {
-        PostRow row = postMapper.selectById(postId);
-        if (row == null || row.deleted() != 0) {
-            throw new BizException(PostErrorCode.POST_NOT_FOUND);
-        }
-        return toVOs(List.of(row), currentUserIdOrNull()).getFirst();
+        return toVOs(List.of(requirePost(postId)), currentUserIdOrNull()).getFirst();
     }
 
     @Transactional
@@ -96,7 +107,19 @@ class PostService {
         if (row.patternId() != null) {
             patternRefService.removeReference(row.patternId());
         }
-        // TODO: 事务提交后（afterCommit）从热门榜移除，并删除 post:liked:{id}
+        // 事务提交之后再删：在事务里删，事务回滚后帖子还在，点赞记录却没了
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                // TODO: 从热门榜移除
+                try {
+                    stringRedisTemplate.delete(likedKey(postId));
+                } catch (RuntimeException e) {
+                    // 帖子已经删除成功，不能因为清理失败返回 500；残留的 key 不会再被读到
+                    log.warn("删除帖子 {} 的点赞记录失败", postId, e);
+                }
+            }
+        });
     }
 
     /** 最新帖子列表，type、authorId 为 null 时不按它筛选。 */
@@ -106,7 +129,102 @@ class PostService {
     }
 
     /**
-     * 批量补全作者、图纸卡片、店铺，保持 rows 的顺序。每种关联数据只查一次，不对每个帖子单独查（避免 N+1）。
+     * 点赞，幂等。以 ZADD NX 的返回值决定要不要加计数：它是一条命令，并发的重复请求只有一个返回 true，
+     * 先查后写则可能两个都认为没点过。
+     * <p>
+     * 不加 @Transactional：只有一条 UPDATE，而且最后要读到它之后的最新计数，不能读事务里的旧快照。
+     */
+    LikedVO like(long postId) {
+        requirePost(postId);
+        String key = likedKey(postId);
+        String member = String.valueOf(UserHolder.require().id());
+
+        Boolean added = stringRedisTemplate.opsForZSet().addIfAbsent(key, member, System.currentTimeMillis());
+        if (Boolean.TRUE.equals(added)) {
+            int affected;
+            try {
+                affected = postMapper.incrementLikeCount(postId);
+            } catch (RuntimeException e) {
+                compensate(e, () -> stringRedisTemplate.opsForZSet().remove(key, member));
+                throw e;
+            }
+            if (affected == 0) {
+                // 检查之后帖子被删了：撤回，不给已删除的帖子留下点赞记录
+                stringRedisTemplate.opsForZSet().remove(key, member);
+                throw new BizException(PostErrorCode.POST_NOT_FOUND);
+            }
+        }
+        // 重新查一次：UPDATE 之前读到的计数是旧的，在旧值上自己加 1 在并发时也不准
+        return new LikedVO(true, requirePost(postId).liked());
+    }
+
+    /**
+     * 取消点赞，幂等。以 ZREM 的返回值决定要不要减计数，理由同 {@link #like}。
+     * <p>
+     * UPDATE 影响 0 行时不恢复 Redis 记录：它只表示计数已经是 0（和 Redis 对不上），
+     * 恢复的话用户就永远取消不了。只有抛异常时才恢复，让用户可以重试。
+     */
+    LikedVO unlike(long postId) {
+        requirePost(postId);
+        String key = likedKey(postId);
+        String member = String.valueOf(UserHolder.require().id());
+
+        // 先取出点赞时间，只用来在异常时恢复；要不要减计数仍看 ZREM 的返回值
+        Double score = stringRedisTemplate.opsForZSet().score(key, member);
+        Long removed = stringRedisTemplate.opsForZSet().remove(key, member);
+        if (removed != null && removed > 0) {
+            try {
+                if (postMapper.decrementLikeCount(postId) == 0) {
+                    log.warn("帖子 {} 的点赞数已经是 0，但 Redis 里有用户 {} 的点赞记录", postId, member);
+                }
+            } catch (RuntimeException e) {
+                // ZSCORE 和 ZREM 之间刚好点了赞时 score 是 null，用当前时间。
+                // NX：这期间用户又点了赞的话，不覆盖
+                double original = score != null ? score : System.currentTimeMillis();
+                compensate(e, () -> stringRedisTemplate.opsForZSet().addIfAbsent(key, member, original));
+                throw e;
+            }
+        }
+        return new LikedVO(false, requirePost(postId).liked());
+    }
+
+    /** 最早点赞的用户，最多 {@link #MAX_LIKERS} 个，按点赞时间正序。 */
+    List<UserVO> listLikers(long postId) {
+        requirePost(postId);
+        // range 返回的是 LinkedHashSet，保持 ZSET 的顺序
+        Set<String> members = stringRedisTemplate.opsForZSet().range(likedKey(postId), 0, MAX_LIKERS - 1);
+        if (members == null || members.isEmpty()) {
+            return List.of();
+        }
+        List<Long> userIds = members.stream().map(Long::valueOf).toList();
+        Map<Long, UserVO> users = userService.getBriefByIds(userIds);
+        return userIds.stream().map(id -> requireFound(users, id, "点赞用户", postId)).toList();
+    }
+
+    /** 数据库失败后撤回 Redis 的改动；撤回也失败时挂到原异常上，不盖掉它。 */
+    private static void compensate(RuntimeException cause, Runnable undo) {
+        try {
+            undo.run();
+        } catch (RuntimeException e) {
+            cause.addSuppressed(e);
+        }
+    }
+
+    private static String likedKey(long postId) {
+        return LIKED_KEY_PREFIX + postId;
+    }
+
+    /** 查帖子，不存在或已删除时抛 POST_NOT_FOUND。 */
+    private PostRow requirePost(long postId) {
+        PostRow row = postMapper.selectById(postId);
+        if (row == null || row.deleted() != 0) {
+            throw new BizException(PostErrorCode.POST_NOT_FOUND);
+        }
+        return row;
+    }
+
+    /**
+     * 批量补全作者、图纸卡片、店铺、是否点过赞，保持 rows 的顺序。每种关联数据只查一次，不对每个帖子单独查（避免 N+1）。
      * <p>
      * 帖子保存的关联 id 一定指向存在过的记录（图纸只做软删除，店铺不删除，用户不删除），
      * 查不到说明数据坏了：抛异常返回 500，不能返回 null 让前端当成「没有关联」。
@@ -117,14 +235,35 @@ class PostService {
         Map<Long, UserVO> authors = userService.getBriefByIds(collectIds(rows, PostRow::userId));
         Map<Long, PatternRefVO> patterns = patternRefService.getRefsByIds(collectIds(rows, PostRow::patternId), viewerId);
         Map<Long, ShopBriefVO> shops = shopService.getBriefByIds(collectIds(rows, PostRow::shopId));
+        Set<Long> likedPostIds = findLikedPostIds(rows, viewerId);
         return rows.stream().map(row -> {
             UserVO author = requireFound(authors, row.userId(), "作者", row.id());
             PatternRefVO pattern = row.patternId() == null ? null : requireFound(patterns, row.patternId(), "图纸", row.id());
             ShopBriefVO shop = row.shopId() == null ? null : requireFound(shops, row.shopId(), "店铺", row.id());
-            // TODO: liked 等 Redis 里有了点赞数据，再改成用一次 pipeline 查完整页，先写死 false
-            boolean liked = false;
-            return PostVO.fromRow(row, author, pattern, shop, liked);
+            return PostVO.fromRow(row, author, pattern, shop, likedPostIds.contains(row.id()));
         }).toList();
+    }
+
+    /** rows 里 viewerId 点过赞的帖子 id，用一次 pipeline 查完。匿名时不查 Redis，返回空集合。 */
+    private Set<Long> findLikedPostIds(List<PostRow> rows, Long viewerId) {
+        if (viewerId == null || rows.isEmpty()) {
+            return Set.of();
+        }
+        byte[] member = String.valueOf(viewerId).getBytes(StandardCharsets.UTF_8);
+        // pipeline 里每条命令都返回 null，结果在最后按命令的顺序一起返回；回调本身必须返回 null
+        List<Object> scores = stringRedisTemplate.executePipelined((RedisCallback<Object>) connection -> {
+            for (PostRow row : rows) {
+                connection.zSetCommands().zScore(likedKey(row.id()).getBytes(StandardCharsets.UTF_8), member);
+            }
+            return null;
+        });
+        Set<Long> liked = new HashSet<>();
+        for (int i = 0; i < rows.size(); i++) {
+            if (scores.get(i) != null) {
+                liked.add(rows.get(i).id());
+            }
+        }
+        return liked;
     }
 
     /** 取出某一列关联 id，去掉 null（没有关联）和重复。 */
