@@ -215,7 +215,7 @@ class PostService {
     }
 
     /** 查帖子，不存在或已删除时抛 POST_NOT_FOUND。 */
-    private PostRow requirePost(long postId) {
+    PostRow requirePost(long postId) {
         PostRow row = postMapper.selectById(postId);
         if (row == null || row.deleted() != 0) {
             throw new BizException(PostErrorCode.POST_NOT_FOUND);

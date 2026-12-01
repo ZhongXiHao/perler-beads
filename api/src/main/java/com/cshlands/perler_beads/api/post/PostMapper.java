@@ -33,4 +33,8 @@ interface PostMapper {
     /** 点赞数减 1，减到 0 为止（UNSIGNED 列减成负数会报错）。不看 deleted：影响 0 行只表示计数已经是 0。 */
     @Update("UPDATE post SET liked = liked - 1 WHERE id = #{postId} AND liked > 0")
     int decrementLikeCount(@Param("postId") long postId);
+
+    /** 评论数加 1；影响 0 行表示帖子不存在或已删除。 */
+    @Update("UPDATE post SET comments = comments + 1 WHERE id = #{postId} AND deleted = 0")
+    int incrementCommentCount(@Param("postId") long postId);
 }
