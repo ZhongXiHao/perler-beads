@@ -425,6 +425,29 @@ class PatternService {
         return new FavoritesVO(false, row.favorites());
     }
 
+    PageResult<PatternFavoriteVO> listFavorites(PageQuery query) {
+        long userId = UserHolder.require().id();
+        List<PatternFavoriteRow> rows = favoriteMapper.selectFavoritesByUserId(userId, query.offset(), query.size());
+        return new PageResult<>(toFavoriteVOs(rows, userId), favoriteMapper.countFavorites(userId));
+    }
+
+    /**
+     * 看得到的返回完整信息，看不到的（别人的草稿、平台下架）只返回 id、state 和收藏时间。已删除的在 SQL 里已经过滤。
+     * <p>
+     * 可见性必须逐行用 canView 判断，不能用「查没查到作者」代替：同一个作者既有已发布、又有撤回的图纸时，
+     * 作者因为前者查到了，后者也会被当成可见，把草稿的标题等字段返回出去。
+     */
+    private List<PatternFavoriteVO> toFavoriteVOs(List<PatternFavoriteRow> rows, long viewerId) {
+        List<PatternFavoriteRow> visible = rows.stream().filter(row -> PatternVisibility.canView(row, viewerId)).toList();
+        // 作者只给看得到的补全
+        Map<Long, UserVO> authors = requireAuthors(visible.stream().map(PatternFavoriteRow::userId).collect(Collectors.toSet()));
+        return rows.stream()
+                .map(row -> PatternVisibility.canView(row, viewerId)
+                        ? PatternFavoriteVO.visible(row, authors.get(row.userId()))
+                        : PatternFavoriteVO.hidden(row))
+                .toList();
+    }
+
     /**
      * 批量查作者，任何一个查不到都报错：图纸的 user_id 一定来自已注册用户，查不到说明数据坏了，
      * 不能返回 author 为 null 的图纸让前端崩掉。空列表直接返回空 Map。

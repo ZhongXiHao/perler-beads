@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cshlands.perler_beads.api.pattern.FavoriteMapper">
+    <sql id="favoritesOfUser">
+        FROM favorite f JOIN pattern p ON p.id = f.pattern_id
+    WHERE f.user_id = #{userId} AND p.deleted = 0
+    </sql>
+    
+    <select id="selectFavoritesByUserId" resultType="com.cshlands.perler_beads.api.pattern.PatternFavoriteRow">
+        SELECT p.id, p.user_id, p.title, p.width, p.height, p.bead_count, p.color_count, p.favorites, p.ref_count,
+        p.status, p.thumbnail_url, f.create_time AS favorite_time, p.deleted
+        <include refid="favoritesOfUser"/>
+        ORDER BY f.create_time DESC, f.pattern_id DESC
+        LIMIT #{offset}, #{limit}
+    </select>
+    
+    <select id="countFavorites" resultType="long">
+        SELECT COUNT(*) <include refid="favoritesOfUser"/>
+    </select>
+</mapper>

@@ -18,10 +18,19 @@ final class PatternVisibility {
      * @param viewerId 访问者 id，null 表示匿名访问
      */
     static boolean canView(PatternRow row, Long viewerId) {
-        if (row == null || row.deleted() != 0) {
+        return row != null && canView(row.userId(), row.status(), row.deleted(), viewerId);
+    }
+
+    /** 同上，「我的收藏」用。 */
+    static boolean canView(PatternFavoriteRow row, Long viewerId) {
+        return row != null && canView(row.userId(), row.status(), row.deleted(), viewerId);
+    }
+
+    private static boolean canView(Long authorId, PatternStatus status, int deleted, Long viewerId) {
+        if (deleted != 0) {
             return false;
         }
-        boolean isAuthor = viewerId != null && Objects.equals(row.userId(), viewerId);
-        return row.status() == PatternStatus.PUBLISHED || isAuthor;
+        boolean isAuthor = viewerId != null && Objects.equals(authorId, viewerId);
+        return status == PatternStatus.PUBLISHED || isAuthor;
     }
 }

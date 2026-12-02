@@ -102,4 +102,11 @@ class PatternController {
     FavoritesVO unfavorite(@PathVariable long id) {
         return patternService.unfavorite(id);
     }
+
+    /** 收藏列表：按收藏时间倒序。分页规则同「我的图纸」。 */
+    @GetMapping("/favorites")
+    PageResult<PatternFavoriteVO> listFavorites(@RequestParam(required = false) Integer page,
+                                                @RequestParam(required = false) Integer size) {
+        return patternService.listFavorites(PageQuery.of(page, size));
+    }
 }
