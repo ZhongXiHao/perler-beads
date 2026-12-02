@@ -91,8 +91,15 @@ class PatternController {
         return patternService.listPublished(PageQuery.of(page, size));
     }
 
+    /** 收藏图纸：返回收藏状态和收藏数。已收藏时幂等返回 200。 */
     @PutMapping("/{id}/favorite")
     FavoritesVO favorite(@PathVariable long id) {
         return patternService.favorite(id);
+    }
+
+    /** 取消收藏图纸：返回收藏状态和收藏数。未收藏时幂等返回 200。 */
+    @DeleteMapping("/{id}/favorite")
+    FavoritesVO unfavorite(@PathVariable long id) {
+        return patternService.unfavorite(id);
     }
 }

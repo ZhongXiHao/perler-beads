@@ -9,6 +9,8 @@ import com.cshlands.perler_beads.api.common.transaction.AfterCommit;
 import com.cshlands.perler_beads.api.user.UserService;
 import com.cshlands.perler_beads.api.user.UserVO;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.JacksonException;
@@ -21,6 +23,8 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 class PatternService {
+    private static final Logger log = LoggerFactory.getLogger(PatternService.class);
+
     private final ColorService colorService;
     private final PatternMapper patternMapper;
     private final UserService userService;
@@ -337,6 +341,21 @@ class PatternService {
         return new PageResult<>(items, patternMapper.countByStatus(PatternStatus.PUBLISHED));
     }
 
+    /**
+     * 收藏：只能收藏已发布的图纸（包括自己的）。幂等：已收藏时返回当前状态，计数不变。
+     * <p>
+     * 看不到的图纸 404；自己的草稿、平台下架 409。
+     * <p>
+     * 事务里先插入 favorite，再给 pattern.favorites 加 1：
+     * <ul>
+     *     <li>以 INSERT IGNORE 的影响行数决定要不要加计数，同一用户并发收藏只加一次；</li>
+     *     <li>加计数的 UPDATE 带「已发布、未删除」条件，检查之后图纸刚被撤回或删除时影响 0 行，
+     *     抛 404 让插入的收藏一起回滚。</li>
+     * </ul>
+     *
+     * @param patternId 图纸 id
+     * @return 收藏结果和最新的收藏数
+     */
     @Transactional
     FavoritesVO favorite(long patternId) {
         PatternRow row = patternMapper.selectPatternById(patternId);
@@ -361,6 +380,49 @@ class PatternService {
                 () -> patternHotRank.addOrUpdatePatternScore(patternId));
         // 重新查一遍 favorites，避免并发时返回错误的数量（比如同时有两个请求都插入成功，返回的 favorites 都是 +1）
         return new FavoritesVO(true, requireVisible(patternMapper.selectPatternById(patternId)).favorites());
+    }
+
+    /**
+     * 取消收藏：不看图纸状态，撤回、下架、删除后的图纸也能取消收藏。幂等：没收藏过时，看得到就返回当前状态，看不到 404。
+     * <p>
+     * 事务里先删除 favorite，删掉了才给 pattern.favorites 减 1：
+     * <ul>
+     *     <li>以 DELETE 的影响行数决定要不要减计数，并发的重复取消只减一次；</li>
+     *     <li>减计数不带状态条件，只带 favorites &gt; 0；计数已经是 0（和收藏表对不上）时照常删掉收藏，
+     *     否则用户永远取消不了。</li>
+     * </ul>
+     *
+     * @param patternId 图纸 id
+     * @return 收藏结果和最新的收藏数
+     */
+    @Transactional
+    FavoritesVO unfavorite(long patternId) {
+        long userId = UserHolder.require().id();
+        if (favoriteMapper.deleteFavorite(userId, patternId) == 0) {
+            // 没收藏过：看得到就幂等返回当前状态；看不到（含不存在，canView 对 null 返回 false）一律 404，
+            // 不能借取消收藏探测别人的草稿。收藏过的人不受这条限制，他们本来就知道这张图纸存在
+            PatternRow row = patternMapper.selectPatternById(patternId);
+            if (!PatternVisibility.canView(row, userId)) {
+                throw new BizException(PatternErrorCode.PATTERN_NOT_FOUND);
+            }
+            return new FavoritesVO(false, row.favorites());
+        }
+
+        // 删掉了才减计数，不看图纸状态。影响 0 行只能是计数已经是 0、和收藏表对不上：照常取消，不能回滚，
+        // 否则这条收藏永远删不掉
+        if (patternMapper.decrementFavorites(patternId) == 0) {
+            log.warn("取消收藏时图纸 {} 的 favorites 已经是 0，和收藏表不一致", patternId);
+        }
+        AfterCommit.run("更新图纸 " + patternId + " 的热门分数",
+                () -> patternHotRank.addOrUpdatePatternScore(patternId));
+
+        // UPDATE 之后再查：事务里自己改过的行读到的是改后的版本，返回的是减过之后的计数
+        PatternRow row = patternMapper.selectPatternById(patternId);
+        if (row == null) {
+            // 图纸只做软删除，收藏指向一张从来不存在的图纸说明数据坏了
+            throw new IllegalStateException("收藏指向不存在的图纸，pattern_id=" + patternId);
+        }
+        return new FavoritesVO(false, row.favorites());
     }
 
     /**

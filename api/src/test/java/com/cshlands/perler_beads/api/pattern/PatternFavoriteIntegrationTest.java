@@ -43,7 +43,7 @@ import com.cshlands.perler_beads.api.common.auth.LoginSessions;
 import com.cshlands.perler_beads.api.common.auth.LoginUser;
 
 /**
- * PUT /patterns/{id}/favorite，以及收藏、删除图纸对热门图纸榜的影响。
+ * PUT / DELETE /patterns/{id}/favorite，以及收藏、取消收藏、删除图纸对热门图纸榜的影响。
  * <p>
  * 收藏只用到 pattern 表，图纸直接用 SQL 插入（标题前缀 it-fav-），作者是种子用户 1，用户 2 作为收藏者。
  * 已发布的图纸写明 publish_time，热门分数按它算。会写真实的 rank:pattern:hot，清理时移除本测试的图纸。
@@ -204,7 +204,7 @@ class PatternFavoriteIntegrationTest {
     @Test
     void concurrentFavoritesBySameUserCountOnce() throws Exception {
         // 主键挡住重复插入：只有一个请求 INSERT IGNORE 影响 1 行，其余等它提交后影响 0 行，全部 200
-        List<Integer> statuses = runConcurrently(8, i -> otherToken);
+        List<Integer> statuses = runConcurrently(8, i -> otherToken, false);
 
         assertThat(statuses).containsOnly(200);
         assertThat(favorites(published)).isEqualTo(1);
@@ -219,10 +219,142 @@ class PatternFavoriteIntegrationTest {
             users.add(login(id));
         }
 
-        List<Integer> statuses = runConcurrently(users.size(), users::get);
+        List<Integer> statuses = runConcurrently(users.size(), users::get, false);
 
         assertThat(statuses).containsOnly(200);
         assertThat(favorites(published)).isEqualTo(6);
+    }
+
+    // ---------------------------------------------------------------- 取消收藏
+
+    @Test
+    void unfavoriteRemovesOnlyOwnRowAndReturnsNewCount() throws Exception {
+        favorite(authorToken, published).andExpect(status().isOk());
+        favorite(otherToken, published).andExpect(status().isOk());
+
+        unfavorite(otherToken, published)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.favorited").value(false))
+                .andExpect(jsonPath("$.favorites").value(1));   // 减过之后的计数，不是减之前查到的 2
+
+        assertThat(favoriteRows(OTHER, published)).isZero();
+        // 只删自己的收藏：DELETE 漏了 user_id 条件时，作者的收藏也会被删掉
+        assertThat(favoriteRows(AUTHOR, published)).isEqualTo(1);
+        assertThat(favorites(published)).isEqualTo(1);
+    }
+
+    @Test
+    void unfavoriteIsIdempotent() throws Exception {
+        favorite(authorToken, published).andExpect(status().isOk());
+
+        // 没收藏过：看得到就返回当前状态，计数不变
+        unfavorite(otherToken, published)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.favorited").value(false))
+                .andExpect(jsonPath("$.favorites").value(1));
+
+        unfavorite(authorToken, published).andExpect(status().isOk());
+        unfavorite(authorToken, published)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.favorites").value(0));
+
+        assertThat(favorites(published)).isZero();
+    }
+
+    @Test
+    void unfavoriteIgnoresPatternStatus() throws Exception {
+        // 收藏之后图纸被撤回、平台下架或删除：收藏过的人仍然能取消，计数照样减
+        long unpublished = insert("unpublished", PatternStatus.PUBLISHED, false);
+        long offShelf = insert("offshelf2", PatternStatus.PUBLISHED, false);
+        long deleted = insert("deleted2", PatternStatus.PUBLISHED, false);
+        for (long id : new long[]{unpublished, offShelf, deleted}) {
+            favorite(otherToken, id).andExpect(status().isOk());
+        }
+        jdbc.update("UPDATE pattern SET status = ? WHERE id = ?", PatternStatus.DRAFT.code(), unpublished);
+        jdbc.update("UPDATE pattern SET status = ? WHERE id = ?", PatternStatus.OFF_SHELF.code(), offShelf);
+        jdbc.update("UPDATE pattern SET deleted = 1 WHERE id = ?", deleted);
+
+        for (long id : new long[]{unpublished, offShelf, deleted}) {
+            unfavorite(otherToken, id)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.favorited").value(false))
+                    .andExpect(jsonPath("$.favorites").value(0));
+            assertThat(favoriteRows(OTHER, id)).isZero();
+            assertThat(favorites(id)).isZero();
+        }
+    }
+
+    @Test
+    void unfavoriteStillWorksWhenCountIsAlreadyZero() throws Exception {
+        // 计数和收藏表对不上（已经是 0）：照常删掉收藏，不能回滚，否则这条收藏永远删不掉
+        favorite(otherToken, published).andExpect(status().isOk());
+        jdbc.update("UPDATE pattern SET favorites = 0 WHERE id = ?", published);
+
+        unfavorite(otherToken, published)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.favorites").value(0));
+
+        assertThat(favoriteRows(OTHER, published)).isZero();
+        assertThat(favorites(published)).isZero();
+    }
+
+    @Test
+    void unfavoriteInvisiblePatternWithoutFavoriteIsNotFound() throws Exception {
+        long draft = insert("draft", PatternStatus.DRAFT, false);
+        long offShelf = insert("offshelf", PatternStatus.OFF_SHELF, false);
+        long deleted = insert("deleted", PatternStatus.PUBLISHED, true);
+
+        // 没收藏过的人不能借取消收藏探测别人的草稿；不存在的 id 是 404 而不是 500
+        for (long id : new long[]{draft, offShelf, deleted, 999_999_999L}) {
+            unfavorite(otherToken, id)
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value("PATTERN_NOT_FOUND"));
+        }
+        // 作者看得到自己的草稿，没收藏过时幂等返回
+        unfavorite(authorToken, draft)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.favorited").value(false));
+    }
+
+    @Test
+    void unfavoriteRequiresLogin() throws Exception {
+        mvc.perform(delete("/patterns/{id}/favorite", published)).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void concurrentUnfavoritesBySameUserCountOnce() throws Exception {
+        // 只有一个请求 DELETE 影响 1 行，计数只减一次；作者的收藏不受影响
+        favorite(authorToken, published).andExpect(status().isOk());
+        favorite(otherToken, published).andExpect(status().isOk());
+
+        List<Integer> statuses = runConcurrently(8, i -> otherToken, true);
+
+        assertThat(statuses).containsOnly(200);
+        assertThat(favorites(published)).isEqualTo(1);
+        assertThat(favoriteRows(AUTHOR, published)).isEqualTo(1);
+    }
+
+    @Test
+    void unfavoriteUpdatesHotScore() throws Exception {
+        favorite(authorToken, published).andExpect(status().isOk());
+        favorite(otherToken, published).andExpect(status().isOk());
+        assertThat(score(published)).isCloseTo(expectedScore(2), within(1e-9));
+
+        unfavorite(otherToken, published).andExpect(status().isOk());
+
+        assertThat(score(published)).isCloseTo(expectedScore(1), within(1e-9));
+    }
+
+    @Test
+    void unfavoriteOfUnpublishedPatternDoesNotPutItBackOnTheBoard() throws Exception {
+        // 撤回本该移出榜单（待做），这里手动移出；取消收藏后的算分不能把草稿写回去
+        favorite(otherToken, published).andExpect(status().isOk());
+        jdbc.update("UPDATE pattern SET status = ? WHERE id = ?", PatternStatus.DRAFT.code(), published);
+        redis.opsForZSet().remove(PatternHotRank.HOT_RANK_KEY, String.valueOf(published));
+
+        unfavorite(otherToken, published).andExpect(status().isOk());
+
+        assertThat(score(published)).isNull();
     }
 
     // ---------------------------------------------------------------- 热门图纸榜
@@ -281,7 +413,13 @@ class PatternFavoriteIntegrationTest {
         return mvc.perform(put("/patterns/{id}/favorite", patternId).header(HttpHeaders.AUTHORIZATION, "Bearer " + token));
     }
 
-    private List<Integer> runConcurrently(int threads, java.util.function.IntFunction<String> tokenOf) throws Exception {
+    private ResultActions unfavorite(String token, long patternId) throws Exception {
+        return mvc.perform(delete("/patterns/{id}/favorite", patternId).header(HttpHeaders.AUTHORIZATION, "Bearer " + token));
+    }
+
+    /** threads 个线程同时收藏（unfavorite 为 true 时同时取消收藏）published，返回各自的状态码。 */
+    private List<Integer> runConcurrently(int threads, java.util.function.IntFunction<String> tokenOf,
+                                          boolean unfavorite) throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         CountDownLatch start = new CountDownLatch(1);
         try {
@@ -290,7 +428,8 @@ class PatternFavoriteIntegrationTest {
                 String token = tokenOf.apply(i);
                 futures.add(pool.submit(() -> {
                     start.await();
-                    return favorite(token, published).andReturn().getResponse().getStatus();
+                    ResultActions result = unfavorite ? unfavorite(token, published) : favorite(token, published);
+                    return result.andReturn().getResponse().getStatus();
                 }));
             }
             start.countDown();

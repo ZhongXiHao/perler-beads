@@ -103,6 +103,11 @@ interface PatternMapper {
     @Update("UPDATE pattern SET ref_count = ref_count - 1 WHERE id = #{patternId} AND ref_count > 0")
     int decrementRefCount(@Param("patternId") long patternId);
 
+    /** 收藏：只能收藏已发布的图纸，草稿和平台下架的图纸不允许收藏。 */
     @Update("UPDATE pattern SET favorites = favorites + 1 WHERE id = #{patternId} AND status = #{status} AND deleted = 0")
     int incrementFavorites(@Param("patternId") long patternId, @Param("status") PatternStatus status);
+
+    /** 取消收藏：不看图纸状态，撤回、下架、删除后的图纸也能取消收藏。 */
+    @Update("UPDATE pattern SET favorites = favorites - 1 WHERE id = #{patternId} AND favorites > 0")
+    int decrementFavorites(@Param("patternId") long patternId);
 }
