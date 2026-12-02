@@ -1,4 +1,4 @@
-package com.cshlands.perler_beads.api.post;
+package com.cshlands.perler_beads.api.common.transaction;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,7 +11,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * 必须在事务里调用（没有事务时 registerSynchronization 会抛 IllegalStateException），没有事务的地方直接调用动作本身。
  * 事务回滚时动作不会执行。动作失败只记日志：这时数据已经提交，不能再让接口返回 500。
  */
-final class AfterCommit {
+public final class AfterCommit {
     private static final Logger log = LoggerFactory.getLogger(AfterCommit.class);
 
     private AfterCommit() {
@@ -21,7 +21,7 @@ final class AfterCommit {
      * @param what   失败时写进日志的说明，例如「更新帖子 5 的热门分数」
      * @param action 要执行的动作
      */
-    static void run(String what, Runnable action) {
+    public static void run(String what, Runnable action) {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {

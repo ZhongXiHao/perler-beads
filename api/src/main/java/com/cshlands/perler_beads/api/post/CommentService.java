@@ -4,6 +4,7 @@ import com.cshlands.perler_beads.api.common.auth.UserHolder;
 import com.cshlands.perler_beads.api.common.exception.BizException;
 import com.cshlands.perler_beads.api.common.page.PageQuery;
 import com.cshlands.perler_beads.api.common.page.PageResult;
+import com.cshlands.perler_beads.api.common.transaction.AfterCommit;
 import com.cshlands.perler_beads.api.user.UserService;
 import com.cshlands.perler_beads.api.user.UserVO;
 import lombok.RequiredArgsConstructor;

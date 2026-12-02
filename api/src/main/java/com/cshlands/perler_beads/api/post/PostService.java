@@ -5,6 +5,7 @@ import com.cshlands.perler_beads.api.common.auth.UserHolder;
 import com.cshlands.perler_beads.api.common.exception.BizException;
 import com.cshlands.perler_beads.api.common.page.PageQuery;
 import com.cshlands.perler_beads.api.common.page.PageResult;
+import com.cshlands.perler_beads.api.common.transaction.AfterCommit;
 import com.cshlands.perler_beads.api.pattern.PatternRefService;
 import com.cshlands.perler_beads.api.pattern.PatternRefVO;
 import com.cshlands.perler_beads.api.shop.ShopBriefVO;
