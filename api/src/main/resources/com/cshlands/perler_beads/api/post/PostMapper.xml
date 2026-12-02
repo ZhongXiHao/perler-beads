@@ -35,4 +35,15 @@
         SELECT COUNT(*) FROM post
         <include refid="selectByUserIdAndTypeWhere"/>
     </select>
+
+    <select id="selectByIds" resultType="com.cshlands.perler_beads.api.post.PostRow">
+        SELECT
+        <include refid="selectColumns"/>
+        FROM post
+        WHERE id IN
+        <foreach collection="postIds" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+        AND deleted = 0
+    </select>
 </mapper>

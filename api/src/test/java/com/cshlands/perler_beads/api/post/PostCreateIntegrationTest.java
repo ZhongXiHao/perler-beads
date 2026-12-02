@@ -25,6 +25,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.test.web.servlet.MockMvc;
@@ -58,6 +59,8 @@ class PostCreateIntegrationTest {
     @Autowired
     private JdbcTemplate jdbc;
     @Autowired
+    private StringRedisTemplate redis;
+    @Autowired
     private JsonMapper json;
 
     private String user1;
@@ -71,12 +74,18 @@ class PostCreateIntegrationTest {
 
     @AfterEach
     void cleanUp() {
-        cleanUp(jdbc);
+        cleanUp(jdbc, redis);
         sessions.remove(user1);
         sessions.remove(user2);
     }
 
-    static void cleanUp(JdbcTemplate jdbc) {
+    /** 删除本测试类前缀的帖子和图纸；帖子先从热门榜移除（发帖、点赞、评论都会把帖子写进榜单）。 */
+    static void cleanUp(JdbcTemplate jdbc, StringRedisTemplate redis) {
+        Object[] postIds = jdbc.queryForList("SELECT id FROM post WHERE title LIKE ?", String.class, TITLE_PREFIX + "%")
+                .toArray();
+        if (postIds.length > 0) {
+            redis.opsForZSet().remove(PostHotRank.HOT_RANK_KEY, postIds);
+        }
         jdbc.update("DELETE FROM post WHERE title LIKE ?", TITLE_PREFIX + "%");
         jdbc.update("DELETE FROM pattern WHERE title LIKE ?", TITLE_PREFIX + "%");
     }

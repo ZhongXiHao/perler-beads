@@ -17,6 +17,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -43,6 +44,8 @@ class PostCreateRollbackIntegrationTest {
     @Autowired
     private JdbcTemplate jdbc;
     @Autowired
+    private StringRedisTemplate redis;
+    @Autowired
     private JsonMapper json;
 
     @MockitoBean
@@ -57,7 +60,7 @@ class PostCreateRollbackIntegrationTest {
 
     @AfterEach
     void cleanUp() {
-        PostCreateIntegrationTest.cleanUp(jdbc);
+        PostCreateIntegrationTest.cleanUp(jdbc, redis);
         sessions.remove(token);
     }
 

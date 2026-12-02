@@ -20,10 +20,11 @@ class CommentService {
     private final PostMapper postMapper;
     private final CommentMapper commentMapper;
     private final PostService postService;
+    private final PostHotRank postHotRank;
 
     /**
      * 发表一级评论。先更新计数再插入：UPDATE 带 deleted = 0，帖子不存在或已删除时影响 0 行，还没插入就返回 404；
-     * 它也锁住了帖子这一行，删帖要等这个事务提交。插入失败时计数一起回滚。
+     * 它也锁住了帖子这一行，删帖要等这个事务提交。插入失败时计数一起回滚。事务提交后重新计算热门分数。
      */
     @Transactional
     CommentVO create(long postId, NewCommentRequest request) {
@@ -33,7 +34,7 @@ class CommentService {
         }
         NewComment comment = NewComment.fromRequest(postId, userId, request);
         commentMapper.insertComment(comment);
-        // TODO: 事务提交后重新计算热门分数（afterCommit）
+        AfterCommit.run("更新帖子 " + postId + " 的热门分数", () -> postHotRank.addOrUpdatePostScore(postId));
         return toVOs(List.of(commentMapper.selectById(comment.getId()))).getFirst();
     }
 
@@ -49,6 +50,7 @@ class CommentService {
      * <p>
      * 先查再改：权限只取决于评论作者、所属帖子、帖子作者，它们都不会变。会变的 deleted 写在 UPDATE 的条件里，
      * 并发的重复删除只有一个影响 1 行，计数不会减两次；开头检查 deleted 只是为了先返回 404，不返回 403。
+     * 事务提交后重新计算热门分数。
      */
     @Transactional
     void delete(long commentId) {
@@ -73,7 +75,8 @@ class CommentService {
             throw new BizException(PostErrorCode.COMMENT_NOT_FOUND);
         }
         postMapper.decrementCommentCount(comment.postId());
-        // TODO: 事务提交后重新计算热门分数（afterCommit）
+        AfterCommit.run("更新帖子 " + comment.postId() + " 的热门分数",
+                () -> postHotRank.addOrUpdatePostScore(comment.postId()));
     }
 
     /** 批量补全评论作者，只查一次，保持 rows 的顺序。用户不删除，查不到说明数据坏了，抛异常返回 500。 */

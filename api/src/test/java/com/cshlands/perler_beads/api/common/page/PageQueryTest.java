@@ -33,4 +33,14 @@ class PageQueryTest {
         assertThat(PageQuery.of(1, 20).offset()).isZero();
         assertThat(PageQuery.of(3, 20).offset()).isEqualTo(40);
     }
+
+    @Test
+    void hugePageDoesNotOverflow() {
+        // 不加上限时 (85899345 - 1) * 50 溢出成 -96
+        for (int page : new int[] {85_899_345, Integer.MAX_VALUE}) {
+            PageQuery query = PageQuery.of(page, PageQuery.MAX_SIZE);
+            assertThat(query.offset()).isPositive();
+            assertThat(query.offset() + query.size() - 1).isPositive();
+        }
+    }
 }

@@ -41,4 +41,7 @@ interface PostMapper {
     /** 评论数减 1，减到 0 为止（UNSIGNED 列减成负数会报错）。 */
     @Update("UPDATE post SET comments = comments - 1 WHERE id = #{postId} AND comments > 0")
     int decrementCommentCount(@Param("postId") long postId);
+
+    /** 按 id 批量查未删除的帖子，返回顺序不固定。postIds 不能为空。SQL 在 XML 里。 */
+    List<PostRow> selectByIds(@Param("postIds") List<Long> postIds);
 }

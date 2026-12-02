@@ -27,6 +27,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -55,6 +56,8 @@ class CommentDeleteIntegrationTest {
     private LoginSessions sessions;
     @Autowired
     private JdbcTemplate jdbc;
+    @Autowired
+    private StringRedisTemplate redis;
 
     @MockitoSpyBean
     private PostMapper postMapper;
@@ -76,7 +79,7 @@ class CommentDeleteIntegrationTest {
     @AfterEach
     void cleanUp() {
         postIds.forEach(id -> jdbc.update("DELETE FROM comment WHERE post_id = ?", id));
-        PostCreateIntegrationTest.cleanUp(jdbc);
+        PostCreateIntegrationTest.cleanUp(jdbc, redis);
         sessions.remove(postAuthor);
         sessions.remove(commenter);
         sessions.remove(other);

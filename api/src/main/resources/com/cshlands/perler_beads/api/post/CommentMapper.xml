@@ -34,4 +34,11 @@
         SELECT COUNT(*) FROM comment
         <include refid="selectByPostIdWhere"/>
     </select>
+
+    <!-- 用 idx_post_parent_time 定位到这个帖子的评论再去重，一个帖子的评论不多 -->
+    <select id="countCommenters" resultType="int">
+        SELECT COUNT(DISTINCT user_id) FROM comment
+        <include refid="selectByPostIdWhere"/>
+        AND user_id &lt;&gt; #{postAuthorId}
+    </select>
 </mapper>

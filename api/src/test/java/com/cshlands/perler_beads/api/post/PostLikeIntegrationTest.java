@@ -89,7 +89,7 @@ class PostLikeIntegrationTest {
     void cleanUp() {
         Mockito.reset(redis, postMapper, patternRefService);
         postIds.forEach(id -> redis.delete(key(id)));
-        PostCreateIntegrationTest.cleanUp(jdbc);
+        PostCreateIntegrationTest.cleanUp(jdbc, redis);
         sessions.remove(user1);
         sessions.remove(user2);
     }

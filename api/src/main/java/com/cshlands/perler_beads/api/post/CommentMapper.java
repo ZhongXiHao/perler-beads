@@ -24,4 +24,7 @@ interface CommentMapper {
     /** 软删除；影响 0 行表示不存在或已删除。权限由 Service 检查。 */
     @Update("UPDATE comment SET deleted = 1 WHERE id = #{commentId} AND deleted = 0")
     int softDelete(@Param("commentId") long commentId);
+
+    /** 帖子的未删除的一级评论有几个不同的评论者，不含帖子作者。用于热门分数。 */
+    int countCommenters(@Param("postId") long postId, @Param("postAuthorId") long postAuthorId);
 }

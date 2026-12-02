@@ -37,6 +37,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -67,6 +68,8 @@ class CommentCreateIntegrationTest {
     @Autowired
     private JdbcTemplate jdbc;
     @Autowired
+    private StringRedisTemplate redis;
+    @Autowired
     private JsonMapper json;
 
     @MockitoSpyBean
@@ -85,7 +88,7 @@ class CommentCreateIntegrationTest {
     @AfterEach
     void cleanUp() {
         postIds.forEach(id -> jdbc.update("DELETE FROM comment WHERE post_id = ?", id));
-        PostCreateIntegrationTest.cleanUp(jdbc);
+        PostCreateIntegrationTest.cleanUp(jdbc, redis);
         sessions.remove(author);
         sessions.remove(commenter);
     }

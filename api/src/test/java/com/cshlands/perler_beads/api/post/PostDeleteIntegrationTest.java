@@ -26,6 +26,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -53,6 +54,8 @@ class PostDeleteIntegrationTest {
     @Autowired
     private JdbcTemplate jdbc;
     @Autowired
+    private StringRedisTemplate redis;
+    @Autowired
     private PostMapper postMapper;
 
     @MockitoSpyBean
@@ -69,7 +72,7 @@ class PostDeleteIntegrationTest {
 
     @AfterEach
     void cleanUp() {
-        PostCreateIntegrationTest.cleanUp(jdbc);
+        PostCreateIntegrationTest.cleanUp(jdbc, redis);
         sessions.remove(author);
         sessions.remove(other);
     }

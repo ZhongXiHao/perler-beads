@@ -18,8 +18,6 @@ import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
@@ -41,6 +39,7 @@ class PostService {
     private final PostMapper postMapper;
     private final UserService userService;
     private final StringRedisTemplate stringRedisTemplate;
+    private final PostHotRank postHotRank;
 
     private static final Pattern IMAGE_URL =
             Pattern.compile("^/api/uploads/\\d{4}/\\d{2}/[0-9a-f]{32}\\.(jpg|png|webp)$");
@@ -80,7 +79,8 @@ class PostService {
         NewPost post = NewPost.fromRequest(request, userId);
         postMapper.insert(post);
 
-        // TODO: 5. 事务提交后再加进热门榜（afterCommit）
+        // 5. 事务提交后再加进热门榜：在事务里写的话，事务回滚后榜单里就多了一个不存在的帖子
+        AfterCommit.run("更新帖子 " + post.getId() + " 的热门分数", () -> postHotRank.addOrUpdatePostScore(post.getId()));
         return getDetail(post.getId());
     }
 
@@ -107,19 +107,26 @@ class PostService {
         if (row.patternId() != null) {
             patternRefService.removeReference(row.patternId());
         }
-        // 事务提交之后再删：在事务里删，事务回滚后帖子还在，点赞记录却没了
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                // TODO: 从热门榜移除
-                try {
-                    stringRedisTemplate.delete(likedKey(postId));
-                } catch (RuntimeException e) {
-                    // 帖子已经删除成功，不能因为清理失败返回 500；残留的 key 不会再被读到
-                    log.warn("删除帖子 {} 的点赞记录失败", postId, e);
-                }
-            }
-        });
+        // 事务提交之后再清理：在事务里清理的话，事务回滚后帖子还在，点赞记录和热门分数却没了
+        AfterCommit.run("从热门榜移除帖子 " + postId, () -> postHotRank.deletePostScore(postId));
+        AfterCommit.run("删除帖子 " + postId + " 的点赞记录", () -> stringRedisTemplate.delete(likedKey(postId)));
+    }
+
+    /**
+     * 热门帖子榜：按 ZSET 的分数倒序取出本页 id，再批量查帖子、按榜单的顺序排列（SQL 的返回顺序不可依赖）。
+     * total 是榜单里的帖子数（最多 1000），超出范围的页返回空列表，total 照常。
+     * <p>
+     * 榜单里可能残留刚删除的帖子（算分和删帖并发时），查询时按 deleted = 0 过滤掉，这一页会少一条。
+     */
+    PageResult<PostVO> getHotPosts(PageQuery query) {
+        List<Long> postIds = postHotRank.getHotPostIds(query.offset(), query.size());
+        if (postIds.isEmpty()) {
+            return new PageResult<>(List.of(), postHotRank.getHotPostCount());
+        }
+        Map<Long, PostRow> posts = postMapper.selectByIds(postIds).stream()
+                .collect(Collectors.toMap(PostRow::id, row -> row));
+        List<PostRow> sorted = postIds.stream().map(posts::get).filter(Objects::nonNull).toList();
+        return new PageResult<>(toVOs(sorted, currentUserIdOrNull()), postHotRank.getHotPostCount());
     }
 
     /** 最新帖子列表，type、authorId 为 null 时不按它筛选。 */
@@ -153,6 +160,8 @@ class PostService {
                 stringRedisTemplate.opsForZSet().remove(key, member);
                 throw new BizException(PostErrorCode.POST_NOT_FOUND);
             }
+            // 没有事务，直接算；失败只记日志，不影响点赞的结果
+            postHotRank.addOrUpdatePostScore(postId);
         }
         // 重新查一次：UPDATE 之前读到的计数是旧的，在旧值上自己加 1 在并发时也不准
         return new LikedVO(true, requirePost(postId).liked());
@@ -184,6 +193,7 @@ class PostService {
                 compensate(e, () -> stringRedisTemplate.opsForZSet().addIfAbsent(key, member, original));
                 throw e;
             }
+            postHotRank.addOrUpdatePostScore(postId);
         }
         return new LikedVO(false, requirePost(postId).liked());
     }

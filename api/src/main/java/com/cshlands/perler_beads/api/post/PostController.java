@@ -78,4 +78,15 @@ class PostController {
     List<UserVO> listLikers(@PathVariable long id) {
         return postService.listLikers(id);
     }
+
+    /**
+     * 热门帖子榜，按热门分数倒序，最多 1000 条。每一项和帖子详情字段相同。
+     * 路径 /hot 是写死的，Spring 会优先于 /{id} 匹配。分页规则同最新帖子列表。
+     */
+    @PublicApi
+    @GetMapping("/hot")
+    PageResult<PostVO> listHotPosts(@RequestParam(required = false) Integer page,
+                                    @RequestParam(required = false) Integer size) {
+        return postService.getHotPosts(PageQuery.of(page, size));
+    }
 }
