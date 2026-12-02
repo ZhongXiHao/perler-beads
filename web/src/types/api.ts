@@ -36,6 +36,15 @@ export type ErrorCode =
   | 'PATTERN_EMPTY'
   | 'PATTERN_GRID_INVALID'
   | 'PATTERN_PALETTE_INVALID'
+  | 'POST_NOT_FOUND'
+  | 'POST_FORBIDDEN'
+  | 'POST_FIELDS_INVALID'
+  | 'POST_PATTERN_INVALID'
+  | 'POST_SHOP_INVALID'
+  | 'POST_IMAGES_INVALID'
+  | 'COMMENT_NOT_FOUND'
+  | 'COMMENT_FORBIDDEN'
+  | 'UPLOAD_FILE_INVALID'
 
 export interface PageResult<T> {
   items: T[]
@@ -199,4 +208,96 @@ export interface ColorUsageItem {
   count: number
   /** 建议采购量 = ceil(count × 1.05) */
   purchase: number
+}
+
+// ---------- 上传 ----------
+
+export interface UploadedImage {
+  /** 相对路径，带 /api，直接放进 img src，发帖时原样放进 images */
+  url: string
+}
+
+// ---------- 店铺 ----------
+
+export interface ShopBrief {
+  id: number
+  name: string
+  /** 商圈，如「五角场」 */
+  area: string
+}
+
+// ---------- 帖子 ----------
+
+/** PATTERN_SHARE 发布图纸、SHOWCASE 晒成品、SHOP_VISIT 探店打卡 */
+export type PostType = 'PATTERN_SHARE' | 'SHOWCASE' | 'SHOP_VISIT'
+
+/** 帖子里引用的图纸对当前访问者的状态 */
+export type PatternRefState = 'VISIBLE' | 'HIDDEN' | 'DELETED'
+
+/**
+ * 帖子里的图纸卡片。按 state 判断显示什么，不要按有没有 title 判断：
+ * HIDDEN / DELETED 时只有 id 和 state。
+ */
+export type PatternRef =
+  | {
+      id: number
+      state: 'VISIBLE'
+      title: string
+      width: number
+      height: number
+      beadCount: number
+      colorCount: number
+      thumbnailUrl: string
+    }
+  | { id: number; state: 'HIDDEN' | 'DELETED' }
+
+/** 帖子详情，也是列表的每一项 */
+export interface Post {
+  id: number
+  type: PostType
+  title: string
+  content: string
+  images: string[]
+  author: UserBrief
+  /** 没有关联图纸时为 null */
+  pattern: PatternRef | null
+  /** 没有关联店铺时为 null */
+  shop: ShopBrief | null
+  likeCount: number
+  commentCount: number
+  /** 当前用户是否点过赞，匿名为 false */
+  liked: boolean
+  createTime: string
+}
+
+/** POST /posts。字段规则随 type 变化，见 POST_TYPE_RULES */
+export interface NewPostRequest {
+  type: PostType
+  title: string
+  content?: string
+  images?: string[]
+  patternId?: number | null
+  shopId?: number | null
+}
+
+export interface PostListQuery extends PageQuery {
+  type?: PostType
+  authorId?: number
+}
+
+/** 点赞 / 取消点赞的结果 */
+export interface LikeResult {
+  liked: boolean
+  likeCount: number
+}
+
+export interface Comment {
+  id: number
+  content: string
+  author: UserBrief
+  createTime: string
+}
+
+export interface NewCommentRequest {
+  content: string
 }

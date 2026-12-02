@@ -14,7 +14,25 @@ declare module 'vue-router' {
 const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/', redirect: '/patterns' },
+    { path: '/', redirect: '/posts' },
+    {
+      path: '/posts',
+      name: 'posts',
+      component: () => import('@/views/PostsView.vue'),
+      meta: { title: '社区' },
+    },
+    {
+      path: '/posts/new',
+      name: 'post-new',
+      component: () => import('@/views/PostComposeView.vue'),
+      meta: { auth: true, title: '发帖' },
+    },
+    {
+      path: '/posts/:id(\\d+)',
+      name: 'post-detail',
+      component: () => import('@/views/PostDetailView.vue'),
+      meta: { title: '帖子' },
+    },
     {
       path: '/login',
       name: 'login',

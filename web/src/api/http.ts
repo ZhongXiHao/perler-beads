@@ -73,6 +73,17 @@ function isProblemDetail(data: unknown): data is ProblemDetail {
   return typeof data === 'object' && data !== null && 'status' in data
 }
 
+/**
+ * 框架自身返回的错误没有 code，title 是英文（如 Payload Too Large），按状态码给中文提示。
+ * 带 code 的业务错误仍然用后端的 detail。
+ */
+const STATUS_MESSAGES: Record<number, string> = {
+  405: '请求方法不支持',
+  413: '文件太大了，图片不能超过 5MB',
+  415: '请求格式不支持',
+  429: '操作太频繁，请稍后再试',
+}
+
 function toApiError(err: AxiosError): ApiError {
   const res = err.response
   if (!res) {
@@ -80,9 +91,12 @@ function toApiError(err: AxiosError): ApiError {
     return new ApiError(0, '网络错误，请检查后端服务是否已启动')
   }
   const data: unknown = res.data
+  const statusMessage = STATUS_MESSAGES[res.status]
   if (isProblemDetail(data)) {
+    if (!data.code && statusMessage) return new ApiError(res.status, statusMessage, undefined, data.errors ?? [])
     return new ApiError(res.status, data.detail || data.title || `请求失败（${res.status}）`, data.code, data.errors ?? [])
   }
+  if (statusMessage) return new ApiError(res.status, statusMessage)
   // 后端没起来时 Vite 代理返回的 5xx 不是 ProblemDetail
   if (res.status >= 500) return new ApiError(res.status, `服务器错误（${res.status}），请检查后端服务`)
   return new ApiError(res.status, `请求失败（${res.status}）`)

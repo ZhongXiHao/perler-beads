@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { CopyDocument, Edit } from '@element-plus/icons-vue'
+import { Camera, CopyDocument, Edit, Share } from '@element-plus/icons-vue'
 import { getPattern, getPatternColors } from '@/api/pattern'
 import { hasCode } from '@/api/http'
 import type { ColorUsage, PatternDetail, PatternStatus } from '@/types/api'
@@ -90,9 +90,26 @@ async function copyList() {
             {{ STATUS_TEXT[pattern.status as PatternStatus] }}（仅自己可见）
           </el-tag>
         </div>
-        <el-button v-if="isOwner" type="primary" :icon="Edit" @click="router.push({ name: 'editor', params: { id: pattern.id } })">
-          编辑
-        </el-button>
+        <div class="head-actions">
+          <!-- 作者：发「发布图纸」帖（草稿会在发帖页先发布）；其他人：照着拼完了晒成品 -->
+          <el-button
+            v-if="isOwner && pattern.status !== 'OFF_SHELF'"
+            :icon="Share"
+            @click="router.push({ name: 'post-new', query: { type: 'PATTERN_SHARE', patternId: pattern.id } })"
+          >
+            发帖分享
+          </el-button>
+          <el-button
+            v-if="pattern.status === 'PUBLISHED'"
+            :icon="Camera"
+            @click="router.push({ name: 'post-new', query: { type: 'SHOWCASE', patternId: pattern.id } })"
+          >
+            晒成品
+          </el-button>
+          <el-button v-if="isOwner" type="primary" :icon="Edit" @click="router.push({ name: 'editor', params: { id: pattern.id } })">
+            编辑
+          </el-button>
+        </div>
       </div>
 
       <div class="layout">
@@ -169,6 +186,16 @@ async function copyList() {
   align-items: center;
   gap: 12px;
   min-width: 0;
+}
+
+.head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.head-actions .el-button + .el-button {
+  margin-left: 0;
 }
 
 .head-left h1 {

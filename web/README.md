@@ -30,10 +30,22 @@ npm run build    # vue-tsc 类型检查 + 打包
 | 路由 | 页面 | 登录 |
 | --- | --- | --- |
 | `/login` | 手机号 + 验证码登录 | 否 |
+| `/posts` | 社区：最新（按类型、作者筛选）/ 热门 | 否 |
+| `/posts/:id` | 帖子详情：图片预览、图纸卡片、点赞、评论 | 否 |
+| `/posts/new` | 发帖：逐张上传图片、选图纸、填店铺 id | 是 |
 | `/patterns` | 图纸广场（公开列表） | 否 |
 | `/patterns/:id` | 图纸详情：画布、用色统计、采购清单 | 否 |
 | `/mine` | 我的图纸：按状态筛选、发布、撤回、删除 | 是 |
 | `/editor`、`/editor/:id` | 编辑器 | 是 |
+
+## 帖子
+
+- **图片两步走**：选中后逐张 `POST /uploads/images`（multipart，字段 `file`），拿到 `url` 再放进发帖的 `images`。本地先挡掉超过 5MB 和非 JPG / PNG / WebP 的文件；后端的 413 没有 `code`，`http.ts` 按状态码给中文提示，`UPLOAD_FILE_INVALID` 显示后端的 `detail`。上传失败的图可以重试或移除。
+- **类型规则**在 `utils/postType.ts`，和后端 `PostType` 一一对应，前端先校验。「发布图纸」选了自己的草稿时，发帖前先确认并调 `POST /patterns/{id}/publish`。
+- **图纸卡片按 `state` 显示**：`VISIBLE` 显示卡片，`HIDDEN` 显示「图纸暂不可见」，`DELETED` 显示「图纸已删除」，不按有没有 `title` 判断。
+- **点赞**按当前 `liked` 调 `PUT` 或 `DELETE`，以响应里的 `likeCount` 为准。
+- **评论**按时间正序（楼层），「加载更多」追加；评论作者和帖子作者能删。
+- **店铺**：后端还没有店铺列表接口，探店打卡先手填店铺 id。
 
 ## 编辑器的 palette 策略
 

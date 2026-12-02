@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { ArrowDown, Plus } from '@element-plus/icons-vue'
+import { ArrowDown, EditPen, Plus } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
@@ -12,6 +12,7 @@ const router = useRouter()
 const fullscreen = computed(() => route.meta.fullscreen === true)
 const activeNav = computed(() => {
   if (route.name === 'mine') return 'mine'
+  if (typeof route.name === 'string' && route.name.startsWith('post')) return 'posts'
   if (route.name === 'patterns' || route.name === 'pattern-detail') return 'patterns'
   return ''
 })
@@ -19,25 +20,27 @@ const activeNav = computed(() => {
 async function onLogout() {
   await auth.logout()
   ElMessage.success('已退出登录')
-  if (route.meta.auth) router.push('/patterns')
+  if (route.meta.auth) router.push('/posts')
 }
 </script>
 
 <template>
   <div class="layout" :class="{ fullscreen }">
     <header class="header">
-      <RouterLink to="/patterns" class="brand">
+      <RouterLink to="/posts" class="brand">
         <span class="logo" aria-hidden="true"><i /><i /><i /><i /></span>
         <span>拼豆社区</span>
       </RouterLink>
       <nav class="nav">
+        <RouterLink to="/posts" :class="{ active: activeNav === 'posts' }">社区</RouterLink>
         <RouterLink to="/patterns" :class="{ active: activeNav === 'patterns' }">图纸广场</RouterLink>
         <RouterLink to="/mine" :class="{ active: activeNav === 'mine' }">我的图纸</RouterLink>
       </nav>
       <div class="spacer" />
-      <el-button type="primary" :icon="Plus" class="new-btn" @click="router.push({ name: 'editor' })">
-        新建图纸
-      </el-button>
+      <div class="new-btn">
+        <el-button :icon="Plus" @click="router.push({ name: 'editor' })">新建图纸</el-button>
+        <el-button type="primary" :icon="EditPen" @click="router.push({ name: 'post-new' })">发帖</el-button>
+      </div>
       <template v-if="auth.isLoggedIn">
         <el-dropdown trigger="click">
           <span class="user">
@@ -46,6 +49,9 @@ async function onLogout() {
           </span>
           <template #dropdown>
             <el-dropdown-menu>
+              <el-dropdown-item @click="router.push({ name: 'posts', query: { authorId: auth.me?.id } })">
+                我的帖子
+              </el-dropdown-item>
               <el-dropdown-item @click="router.push('/mine')">我的图纸</el-dropdown-item>
               <el-dropdown-item divided @click="onLogout">退出登录</el-dropdown-item>
             </el-dropdown-menu>
@@ -159,6 +165,10 @@ async function onLogout() {
   color: var(--app-text);
   font-weight: 600;
   border-bottom-color: var(--el-color-primary);
+}
+
+.new-btn {
+  display: flex;
 }
 
 .spacer {
