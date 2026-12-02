@@ -31,3 +31,6 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### 上传的图片（perler.upload.dir 的默认位置） ###
+/uploads/

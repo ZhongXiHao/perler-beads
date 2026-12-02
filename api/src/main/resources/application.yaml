@@ -6,6 +6,11 @@ spring:
     url: ${DB_URL:jdbc:mysql://localhost:3308/perler_beads?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}
     username: ${DB_USER:root}
     password: ${DB_PASSWORD:}
+  servlet:
+    multipart:
+      # 图片上传的大小限制，超出时框架返回 413。整个请求比文件稍大：还有分隔符和字段头
+      max-file-size: 5MB
+      max-request-size: 6MB
   data:
     redis:
       host: ${REDIS_HOST:localhost}
@@ -22,3 +27,9 @@ mybatis:
     map-underscore-to-camel-case: true
     # 所有枚举字段按 CodeEnum.code() 存取，见 CodeEnumTypeHandler
     default-enum-type-handler: com.cshlands.perler_beads.api.common.mybatis.CodeEnumTypeHandler
+
+
+perler:
+  upload:
+    # 上传图片的保存目录，相对路径按启动时的工作目录算；部署时用 UPLOAD_DIR 指定绝对路径
+    dir: ${UPLOAD_DIR:uploads}
