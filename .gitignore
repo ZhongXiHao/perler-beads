@@ -8,3 +8,6 @@
 # 前端
 web/node_modules
 web/dist
+
+# uploads 目录下的图片，perler.upload.dir 的默认位置
+/uploads/
