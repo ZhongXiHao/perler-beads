@@ -79,6 +79,9 @@ class PostCreateIntegrationTest {
         sessions.remove(user2);
     }
 
+    /** 图纸模块的 PatternHotRank 是 package-private，这里只能写 key 本身。 */
+    private static final String PATTERN_HOT_RANK_KEY = "rank:pattern:hot";
+
     /** 删除本测试类前缀的帖子和图纸；帖子先从热门榜移除（发帖、点赞、评论都会把帖子写进榜单）。 */
     static void cleanUp(JdbcTemplate jdbc, StringRedisTemplate redis) {
         Object[] postIds = jdbc.queryForList("SELECT id FROM post WHERE title LIKE ?", String.class, TITLE_PREFIX + "%")
@@ -87,6 +90,12 @@ class PostCreateIntegrationTest {
             redis.opsForZSet().remove(PostHotRank.HOT_RANK_KEY, postIds);
         }
         jdbc.update("DELETE FROM post WHERE title LIKE ?", TITLE_PREFIX + "%");
+        // 发帖、删帖会改图纸的被引用数并写热门图纸榜（rank:pattern:hot），图纸也要从榜上移除
+        Object[] patternIds = jdbc.queryForList("SELECT id FROM pattern WHERE title LIKE ?", String.class,
+                TITLE_PREFIX + "%").toArray();
+        if (patternIds.length > 0) {
+            redis.opsForZSet().remove(PATTERN_HOT_RANK_KEY, patternIds);
+        }
         jdbc.update("DELETE FROM pattern WHERE title LIKE ?", TITLE_PREFIX + "%");
     }
 

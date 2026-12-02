@@ -1,9 +1,12 @@
 package com.cshlands.perler_beads.api.pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.within;
 
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -31,6 +35,10 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>
  * 只用到 pattern 表，所以直接用 SQL 插入图纸（不需要 pattern_data），标题前缀 it-ref-，测试结束后删除。
  * 图纸作者是种子用户 1，用户 2 作为其他人。
+ * <p>
+ * addReference、removeReference 要求在调用方的事务里调用（成功时注册事务提交后的算分），
+ * 测试用 {@link #add}、{@link #remove} 包一层事务，相当于一次发帖、删帖。
+ * 它们会写真实的 rank:pattern:hot，清理时移除本测试的图纸。
  */
 @SpringBootTest
 class PatternRefServiceIntegrationTest {
@@ -47,6 +55,8 @@ class PatternRefServiceIntegrationTest {
     private JsonMapper json;
     @Autowired
     private TransactionTemplate tx;
+    @Autowired
+    private StringRedisTemplate redis;
 
     private long published;
     private long draft;
@@ -63,7 +73,17 @@ class PatternRefServiceIntegrationTest {
 
     @AfterEach
     void cleanUp() {
-        jdbc.update("DELETE FROM pattern WHERE title LIKE ?", TITLE_PREFIX + "%");
+        cleanUp(jdbc, redis, TITLE_PREFIX);
+    }
+
+    /** 删除标题前缀为 prefix 的图纸，先把它们从热门图纸榜移除（引用、收藏、删帖都会写榜单）。 */
+    static void cleanUp(JdbcTemplate jdbc, StringRedisTemplate redis, String prefix) {
+        Object[] ids = jdbc.queryForList("SELECT id FROM pattern WHERE title LIKE ?", String.class, prefix + "%")
+                .toArray();
+        if (ids.length > 0) {
+            redis.opsForZSet().remove(PatternHotRank.HOT_RANK_KEY, ids);
+        }
+        jdbc.update("DELETE FROM pattern WHERE title LIKE ?", prefix + "%");
     }
 
     @Test
@@ -132,8 +152,8 @@ class PatternRefServiceIntegrationTest {
 
     @Test
     void addReferenceToPublishedPattern() {
-        assertThat(service.addReference(published, null)).isTrue();
-        assertThat(service.addReference(published, AUTHOR)).isTrue();
+        assertThat(add(published, null)).isTrue();
+        assertThat(add(published, AUTHOR)).isTrue();
 
         assertThat(refCount(published)).isEqualTo(2);
     }
@@ -141,7 +161,7 @@ class PatternRefServiceIntegrationTest {
     @Test
     void addReferenceWithRequiredAuthorRejectsOthersPattern() {
         // 「发布图纸」类型只能引用自己的图纸
-        assertThat(service.addReference(published, OTHER)).isFalse();
+        assertThat(add(published, OTHER)).isFalse();
 
         assertThat(refCount(published)).isZero();
     }
@@ -149,10 +169,10 @@ class PatternRefServiceIntegrationTest {
     @Test
     void addReferenceRejectsUnpublishedDeletedAndUnknownPatterns() {
         // 作者本人也不能引用自己的草稿：要先发布
-        assertThat(service.addReference(draft, AUTHOR)).isFalse();
-        assertThat(service.addReference(offShelf, null)).isFalse();
-        assertThat(service.addReference(deleted, null)).isFalse();
-        assertThat(service.addReference(999_999_999L, null)).isFalse();
+        assertThat(add(draft, AUTHOR)).isFalse();
+        assertThat(add(offShelf, null)).isFalse();
+        assertThat(add(deleted, null)).isFalse();
+        assertThat(add(999_999_999L, null)).isFalse();
 
         assertThat(refCount(draft)).isZero();
         assertThat(refCount(offShelf)).isZero();
@@ -185,7 +205,7 @@ class PatternRefServiceIntegrationTest {
             for (int i = 0; i < threads; i++) {
                 results.add(pool.submit(() -> {
                     start.await();
-                    return service.addReference(published, null);
+                    return add(published, null);
                 }));
             }
             start.countDown();
@@ -204,9 +224,9 @@ class PatternRefServiceIntegrationTest {
         // 图纸被撤回、删除后，删除引用它的帖子仍要减计数，否则 ref_count 永久偏大
         jdbc.update("UPDATE pattern SET ref_count = 3 WHERE id IN (?, ?, ?)", draft, offShelf, deleted);
 
-        service.removeReference(draft);
-        service.removeReference(offShelf);
-        service.removeReference(deleted);
+        remove(draft);
+        remove(offShelf);
+        remove(deleted);
 
         assertThat(refCount(draft)).isEqualTo(2);
         assertThat(refCount(offShelf)).isEqualTo(2);
@@ -216,9 +236,96 @@ class PatternRefServiceIntegrationTest {
     @Test
     void removeReferenceStopsAtZero() {
         // UNSIGNED 列在 0 时再减 1 会报 out of range，SQL 里的 ref_count > 0 挡住它
-        service.removeReference(published);
+        remove(published);
 
         assertThat(refCount(published)).isZero();
+    }
+
+    @Test
+    void addReferenceOutsideTransactionFails() {
+        // 约定是在发帖的事务里调用；没有事务时注册不了提交后的算分，直接报错，而不是悄悄不更新榜单
+        assertThatThrownBy(() -> service.addReference(published, null))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    // ---------------------------------------------------------------- 热门图纸榜
+
+    @Test
+    void referenceUpdatesHotScoreAfterCommit() {
+        add(published, null);
+
+        // 热度 = 0 个收藏 + 2 × 1 次引用
+        assertThat(score(published)).isEqualTo(expectedScore(published, 2));
+    }
+
+    @Test
+    void rolledBackReferenceDoesNotTouchHotRank() {
+        try {
+            tx.executeWithoutResult(status -> {
+                assertThat(service.addReference(published, null)).isTrue();
+                throw new IllegalStateException("模拟插入帖子失败");
+            });
+        } catch (IllegalStateException expected) {
+            // 预期的回滚
+        }
+
+        assertThat(score(published)).isNull();
+    }
+
+    @Test
+    void removingReferenceOfUnpublishedPatternTakesItOffTheBoard() {
+        // 引用之后图纸被撤回；撤回本该移出榜单，这里模拟它还残留在榜上，删帖后的算分要把它移除而不是写回去
+        add(published, null);
+        jdbc.update("UPDATE pattern SET status = ? WHERE id = ?", PatternStatus.DRAFT.code(), published);
+        assertThat(score(published)).isNotNull();
+
+        remove(published);
+
+        assertThat(score(published)).isNull();
+        // 草稿不在榜上时，删帖也不能把它加回去
+        jdbc.update("UPDATE pattern SET ref_count = 1 WHERE id = ?", published);
+        remove(published);
+        assertThat(score(published)).isNull();
+    }
+
+    @Test
+    void removingReferenceOfDeletedPatternDoesNotAddIt() {
+        jdbc.update("UPDATE pattern SET ref_count = 1 WHERE id = ?", deleted);
+
+        remove(deleted);
+
+        assertThat(score(deleted)).isNull();
+    }
+
+    @Test
+    void scoreUsesFirstPublishTimeInsteadOfCreateTime() {
+        // 草稿创建于 2020 年、2026 年才第一次发布：时间项按发布时间算
+        jdbc.update("UPDATE pattern SET create_time = '2020-01-01 00:00:00', publish_time = '2026-01-01 00:00:00' WHERE id = ?",
+                published);
+
+        add(published, null);
+
+        double expected = Math.log10(2) + Instant.parse("2026-01-01T00:00:00Z").getEpochSecond() / 45000.0;
+        assertThat(score(published)).isCloseTo(expected, within(1e-9));
+    }
+
+    private boolean add(long patternId, Long requiredAuthorId) {
+        return Boolean.TRUE.equals(tx.execute(status -> service.addReference(patternId, requiredAuthorId)));
+    }
+
+    private void remove(long patternId) {
+        tx.executeWithoutResult(status -> service.removeReference(patternId));
+    }
+
+    private Double score(long patternId) {
+        return redis.opsForZSet().score(PatternHotRank.HOT_RANK_KEY, String.valueOf(patternId));
+    }
+
+    /** 没有 publish_time 的图纸（直接用 SQL 插入的）按 create_time 算。 */
+    private double expectedScore(long patternId, long heat) {
+        long createSeconds = jdbc.queryForObject("SELECT UNIX_TIMESTAMP(create_time) FROM pattern WHERE id = ?",
+                Long.class, patternId);
+        return Math.log10(Math.max(heat, 1)) + createSeconds / 45000.0;
     }
 
     private int refCount(long patternId) {

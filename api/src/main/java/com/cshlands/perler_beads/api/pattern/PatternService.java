@@ -5,6 +5,7 @@ import com.cshlands.perler_beads.api.common.auth.UserHolder;
 import com.cshlands.perler_beads.api.common.exception.BizException;
 import com.cshlands.perler_beads.api.common.page.PageQuery;
 import com.cshlands.perler_beads.api.common.page.PageResult;
+import com.cshlands.perler_beads.api.common.transaction.AfterCommit;
 import com.cshlands.perler_beads.api.user.UserService;
 import com.cshlands.perler_beads.api.user.UserVO;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +25,8 @@ class PatternService {
     private final PatternMapper patternMapper;
     private final UserService userService;
     private final JsonMapper jsonMapper;
+    private final FavoriteMapper favoriteMapper;
+    private final PatternHotRank patternHotRank;
 
     private static final TypeReference<List<Integer>> PALETTE_TYPE = new TypeReference<>() {
     };
@@ -65,12 +68,13 @@ class PatternService {
         return paletteList.stream().map(byId::get).toList();
     }
 
-    private static void requireVisible(PatternRow row) {
+    private static PatternRow requireVisible(PatternRow row) {
         LoginUser viewer = UserHolder.get();   // 公开接口，可能为 null
         Long viewerId = viewer == null ? null : viewer.id();
         if (!PatternVisibility.canView(row, viewerId)) {
             throw new BizException(PatternErrorCode.PATTERN_NOT_FOUND);
         }
+        return row;
     }
 
     @Transactional
@@ -244,6 +248,8 @@ class PatternService {
     void delete(long patternId) {
         PatternRow row = loadForWrite(patternId);
         patternMapper.softDelete(patternId, row.userId());
+        // 没有事务，不能用 AfterCommit（会抛 IllegalStateException），UPDATE 已经提交，直接移除；失败只记日志
+        patternHotRank.deletePatternScore(patternId);
     }
 
     /**
@@ -329,6 +335,32 @@ class PatternService {
                 .map(row -> PatternListItemVO.from(row, authors.get(row.userId())))
                 .toList();
         return new PageResult<>(items, patternMapper.countByStatus(PatternStatus.PUBLISHED));
+    }
+
+    @Transactional
+    FavoritesVO favorite(long patternId) {
+        PatternRow row = patternMapper.selectPatternById(patternId);
+        requireVisible(row);
+        // 只能收藏已发布的图纸，草稿和平台下架的图纸不允许收藏
+        if (row.status() != PatternStatus.PUBLISHED) {
+            throw new BizException(PatternErrorCode.PATTERN_STATUS_INVALID, "只能收藏已发布的图纸");
+        }
+
+        long userId = UserHolder.require().id();
+        int affected = favoriteMapper.insertFavorite(userId, patternId);
+        if (affected == 0) {
+            return new FavoritesVO(true, row.favorites());  // 已收藏，幂等返回
+        }
+
+        // 如果图纸被删除或下架，抛错后会回滚 favorite 表的插入，保证数据一致性
+        if (patternMapper.incrementFavorites(patternId, PatternStatus.PUBLISHED) == 0) {
+            throw new BizException(PatternErrorCode.PATTERN_NOT_FOUND);
+        }
+
+        AfterCommit.run("更新图纸 " + patternId + " 的热门分数",
+                () -> patternHotRank.addOrUpdatePatternScore(patternId));
+        // 重新查一遍 favorites，避免并发时返回错误的数量（比如同时有两个请求都插入成功，返回的 favorites 都是 +1）
+        return new FavoritesVO(true, requireVisible(patternMapper.selectPatternById(patternId)).favorites());
     }
 
     /**

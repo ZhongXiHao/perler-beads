@@ -90,4 +90,9 @@ class PatternController {
                                                 @RequestParam(required = false) Integer size) {
         return patternService.listPublished(PageQuery.of(page, size));
     }
+
+    @PutMapping("/{id}/favorite")
+    FavoritesVO favorite(@PathVariable long id) {
+        return patternService.favorite(id);
+    }
 }

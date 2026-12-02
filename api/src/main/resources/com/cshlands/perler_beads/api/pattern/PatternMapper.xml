@@ -5,7 +5,7 @@
          类型相同的列顺序错了不报错，只会读错值 -->
     <sql id="rowColumns">
         id, user_id, title, width, height, bead_size, brand, style, bead_count, color_count,
-        favorites, ref_count, status, version, thumbnail_url, deleted, create_time, update_time
+        favorites, ref_count, status, publish_time, version, thumbnail_url, deleted, create_time, update_time
     </sql>
 
     <!-- 列表要的列，顺序必须和 PatternSummaryRow 的构造器参数一致。只查 pattern 表，不碰 pattern_data 的 BLOB -->
@@ -26,8 +26,12 @@
         VALUES (#{patternId}, #{palette}, #{grid}, 1)
     </insert>
 
+    <!-- 第一次发布时记下发布时间，之后撤回再发布不改（COALESCE 保留旧值），作者不能靠撤回再发布刷热门榜 -->
     <update id="updateStatus">
         UPDATE pattern SET status = #{to}
+        <if test="to == @com.cshlands.perler_beads.api.pattern.PatternStatus@PUBLISHED">
+            , publish_time = COALESCE(publish_time, UTC_TIMESTAMP())
+        </if>
         WHERE id = #{id} AND user_id = #{userId} AND status = #{from} AND deleted = 0
         <if test='requireNonEmpty'>AND bead_count &gt; 0</if>
     </update>

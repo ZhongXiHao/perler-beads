@@ -122,6 +122,32 @@ class PatternStatusIntegrationTest {
     }
 
     @Test
+    void publishRecordsFirstPublishTimeOnly() throws Exception {
+        assertThat(publishTime()).isNull();   // 草稿还没发布过
+
+        action(authorToken, "publish").andExpect(status().isOk());
+        assertThat(publishTime()).isNotNull();
+
+        // 把首次发布时间挪到过去，撤回再发布后应该原样保留：作者不能靠撤回再发布把图纸顶上热门榜
+        jdbc.update("UPDATE pattern SET publish_time = '2026-01-01 00:00:00' WHERE id = ?", patternId);
+        action(authorToken, "unpublish").andExpect(status().isOk());
+        action(authorToken, "publish").andExpect(status().isOk());
+
+        assertThat(publishTime()).isEqualTo("2026-01-01 00:00:00");
+    }
+
+    @Test
+    void publishTimeIsUtc() throws Exception {
+        action(authorToken, "publish").andExpect(status().isOk());
+
+        // 和 create_time 一样存 UTC：两者相差不应超过几秒（时区错了会差整小时）
+        Long diff = jdbc.queryForObject(
+                "SELECT ABS(TIMESTAMPDIFF(SECOND, create_time, publish_time)) FROM pattern WHERE id = ?",
+                Long.class, patternId);
+        assertThat(diff).isLessThan(60);
+    }
+
+    @Test
     void unpublishDraftIsIdempotent() throws Exception {
         action(authorToken, "unpublish")
                 .andExpect(status().isOk())
@@ -230,6 +256,11 @@ class PatternStatusIntegrationTest {
 
     private void setStatus(PatternStatus status) {
         jdbc.update("UPDATE pattern SET status = ? WHERE id = ?", status.code(), patternId);
+    }
+
+    /** 按字符串读，避免 JDBC 按时区换算 DATETIME。 */
+    private String publishTime() {
+        return jdbc.queryForObject("SELECT CAST(publish_time AS CHAR) FROM pattern WHERE id = ?", String.class, patternId);
     }
 
     private int dbStatus() {

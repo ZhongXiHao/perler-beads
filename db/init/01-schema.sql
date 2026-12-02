@@ -127,6 +127,7 @@ CREATE TABLE `pattern` (
     `favorites`     INT UNSIGNED      NOT NULL DEFAULT 0 COMMENT '收藏数（冗余计数）',
     `ref_count`     INT UNSIGNED      NOT NULL DEFAULT 0 COMMENT '被帖子引用数（冗余计数）',
     `status`        TINYINT UNSIGNED  NOT NULL DEFAULT 0 COMMENT '状态：0 草稿，1 已发布，2 已下架',
+    `publish_time`    DATETIME          NULL COMMENT '首次发布时间（UTC），热门榜用',
     `version`       INT UNSIGNED      NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
     `thumbnail_url` VARCHAR(255)      NOT NULL DEFAULT '' COMMENT '缩略图 URL',
     `deleted`       TINYINT UNSIGNED  NOT NULL DEFAULT 0 COMMENT '软删除：0 正常，1 已删除',
@@ -163,7 +164,8 @@ CREATE TABLE `favorite` (
     `create_time` DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '收藏时间',
     `update_time` DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`user_id`, `pattern_id`) COMMENT '联合主键防重复收藏',
-    KEY `idx_pattern` (`pattern_id`)
+    KEY `idx_pattern` (`pattern_id`),
+    KEY idx_user_time (`user_id`, `create_time`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '图纸收藏';
 
 -- ---------------------------------------------------------------------

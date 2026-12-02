@@ -1,5 +1,6 @@
 package com.cshlands.perler_beads.api.pattern;
 
+import com.cshlands.perler_beads.api.common.transaction.AfterCommit;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -16,6 +17,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class PatternRefService {
     private final PatternMapper patternMapper;
+    private final PatternHotRank patternHotRank;
 
     /**
      * 按 id 批量查帖子里的图纸卡片，用一次 IN 查询避免 N+1。可见性规则同图纸详情，按传入的访问者计算：
@@ -56,6 +58,7 @@ public class PatternRefService {
      * <p>
      * <b>必须在调用方的事务里调用</b>（这里不开事务，也不能改成 REQUIRES_NEW）：插入帖子失败时，计数要一起回滚。
      * 更新会锁住这一行图纸直到调用方的事务提交，并发的撤回、删除会等发帖提交后再执行。
+     * 引用成功时注册「事务提交后重新计算热门分数」，回滚时不算；不在事务里调用会抛 IllegalStateException。
      *
      * @param patternId        被引用的图纸 id
      * @param requiredAuthorId 不为 null 时还要求图纸是这个用户的（「发布图纸」类型只能引用自己的图纸）；null 表示不限作者
@@ -64,7 +67,13 @@ public class PatternRefService {
      */
     public boolean addReference(long patternId, Long requiredAuthorId) {
         // 「只能引用已发布的图纸」这条业务规则放在这里，SQL 不写死状态编码
-        return patternMapper.incrementRefCount(patternId, PatternStatus.PUBLISHED, requiredAuthorId) == 1;
+        boolean added = patternMapper.incrementRefCount(patternId, PatternStatus.PUBLISHED, requiredAuthorId) == 1;
+        // 在 post 调用增加 ref 后，pattern 要自行更新热度
+        if (added) {
+            AfterCommit.run("更新图纸 " + patternId + " 的热门分数",
+                    () -> patternHotRank.addOrUpdatePatternScore(patternId));
+        }
+        return added;
     }
 
     /**
@@ -74,10 +83,16 @@ public class PatternRefService {
      * <p>
      * <b>必须在调用方的事务里调用</b>，并且只在帖子确实从未删除变成已删除时调用一次（删帖的 UPDATE 影响 1 行时），
      * 否则并发的重复删除会把计数减两次。
+     * 计数确实减了 1 时注册「事务提交后重新计算热门分数」；图纸已不是已发布时，算分会把它从榜单移除而不是写入。
      *
      * @param patternId 帖子引用的图纸 id
      */
     public void removeReference(long patternId) {
-        patternMapper.decrementRefCount(patternId);
+        // 在 post 调用删除 ref 后，pattern 要自行更新热度
+        boolean removed = patternMapper.decrementRefCount(patternId) == 1;
+        if (removed) {
+            AfterCommit.run("更新图纸 " + patternId + " 的热门分数",
+                    () -> patternHotRank.addOrUpdatePatternScore(patternId));
+        }
     }
 }

@@ -62,6 +62,7 @@ interface PatternMapper {
      * 并发时会把刚被平台下架的图纸重新发布出去。不改 version，版本号只保护内容。
      * <p>
      * requireNonEmpty 为 true 时（发布）额外要求 bead_count > 0，挡住「检查时不为空、更新前刚被保存成空图纸」的并发情况。
+     * to 是 PUBLISHED 时顺带写入首次发布时间（已有就不改），见 XML。
      */
     int updateStatus(@Param("id") Long id, @Param("userId") Long userId,
                      @Param("from") PatternStatus from, @Param("to") PatternStatus to,
@@ -101,4 +102,7 @@ interface PatternMapper {
     /** 帖子删除时释放引用：不看图纸状态（撤回、删除后也要减），减到 0 为止。 */
     @Update("UPDATE pattern SET ref_count = ref_count - 1 WHERE id = #{patternId} AND ref_count > 0")
     int decrementRefCount(@Param("patternId") long patternId);
+
+    @Update("UPDATE pattern SET favorites = favorites + 1 WHERE id = #{patternId} AND status = #{status} AND deleted = 0")
+    int incrementFavorites(@Param("patternId") long patternId, @Param("status") PatternStatus status);
 }
