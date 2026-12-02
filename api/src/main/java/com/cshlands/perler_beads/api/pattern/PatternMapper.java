@@ -18,13 +18,16 @@ interface PatternMapper {
                    @Param("palette") String paletteJson,
                    @Param("grid") byte[] grid);
 
-    @Select("SELECT * FROM pattern WHERE id = #{id}")
+    /** 不过滤 deleted，由 Service 判断。SQL 在 XML 里，和 selectRefsByIds 共用列名。 */
     PatternRow selectPatternById(@Param("id") Long id);
 
-    @Select("SELECT * FROM pattern_data WHERE pattern_id = #{id}")
+    /** 写明列名，顺序和 PatternDataRow 一致：MyBatis 按列的位置（不是列名）传给 record 的构造器。 */
+    @Select("SELECT pattern_id, palette, grid, grid_format, create_time, update_time " +
+            "FROM pattern_data WHERE pattern_id = #{id}")
     PatternDataRow selectPatternDataById(@Param("id") Long id);
 
-    @Select("SELECT * FROM pattern_color WHERE pattern_id = #{id}")
+    /** 写明列名，顺序和 PatternColorRow 一致；color_id 和 cnt 都是整数，顺序错了不报错，只会读错值。 */
+    @Select("SELECT pattern_id, color_id, cnt, create_time, update_time FROM pattern_color WHERE pattern_id = #{id}")
     List<PatternColorRow> selectPatternColorsById(@Param("id") Long id);
 
     /**

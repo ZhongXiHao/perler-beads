@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.cshlands.perler_beads.api.pattern.PatternMapper">
+    <!-- pattern 表的全部列，顺序必须和 PatternRow 的构造器参数一致：MyBatis 按列的位置（不是列名）传给 record 的构造器，
+         类型相同的列顺序错了不报错，只会读错值 -->
+    <sql id="rowColumns">
+        id, user_id, title, width, height, bead_size, brand, style, bead_count, color_count,
+        favorites, ref_count, status, version, thumbnail_url, deleted, create_time, update_time
+    </sql>
 
     <!-- 列表要的列，顺序必须和 PatternSummaryRow 的构造器参数一致。只查 pattern 表，不碰 pattern_data 的 BLOB -->
     <sql id="summaryColumns">
@@ -64,8 +70,14 @@
         <include refid="statusWhere"/>
     </select>
 
+    <select id="selectPatternById" resultType="com.cshlands.perler_beads.api.pattern.PatternRow">
+        SELECT <include refid="rowColumns"/>
+        FROM pattern WHERE id = #{id}
+    </select>
+
     <select id="selectRefsByIds" resultType="com.cshlands.perler_beads.api.pattern.PatternRow">
-        SELECT * FROM pattern WHERE id IN
+        SELECT <include refid="rowColumns"/>
+        FROM pattern WHERE id IN
         <foreach collection="ids" item="id" open="(" separator="," close=")">
             #{id}
         </foreach>
