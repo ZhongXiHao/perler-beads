@@ -91,6 +91,14 @@ class PatternController {
         return patternService.listPublished(PageQuery.of(page, size));
     }
 
+    /** 热门图纸榜：按热门分数倒序，格式同公开列表。分页规则同「我的图纸」。 */
+    @PublicApi
+    @GetMapping("/hot")
+    PageResult<PatternListItemVO> listHot(@RequestParam(required = false) Integer page,
+                                          @RequestParam(required = false) Integer size) {
+        return patternService.getHotPatterns(PageQuery.of(page, size));
+    }
+
     /** 收藏图纸：返回收藏状态和收藏数。已收藏时幂等返回 200。 */
     @PutMapping("/{id}/favorite")
     FavoritesVO favorite(@PathVariable long id) {

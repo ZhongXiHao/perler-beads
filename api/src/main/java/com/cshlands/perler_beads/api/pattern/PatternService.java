@@ -211,6 +211,33 @@ class PatternService {
     }
 
     /**
+     * 热门图纸榜：ZREVRANGE 取一页 id → 一次 IN 查询（只要已发布、未删除）→ 按榜单顺序排好 → 补作者和 favorited。
+     * <p>
+     * 撤回、删除和重新算分并发时榜单里可能残留看不到的图纸，查询时过滤掉：这一页少一条，total（ZCARD）多 1，接受。
+     * 榜单的重建在启动时做（{@link PatternHotRank#rebuildIfMissing}），这里只读。
+     */
+    PageResult<PatternListItemVO> getHotPatterns(PageQuery query) {
+        List<Long> patternIds = patternHotRank.getHotPatternIds(query.offset(), query.size());
+        long total = patternHotRank.getHotPatternCount();
+        if (patternIds.isEmpty()) {
+            return new PageResult<>(List.of(), total);
+        }
+        Map<Long, PatternSummaryRow> rows = patternMapper.selectPatternsByIds(patternIds, PatternStatus.PUBLISHED).stream()
+                .collect(Collectors.toMap(PatternSummaryRow::id, row -> row));
+        List<PatternSummaryRow> sorted = patternIds.stream().map(rows::get).filter(Objects::nonNull).toList();
+        return new PageResult<>(toPatternListItemVOs(sorted, currentUserId()), total);
+    }
+
+    /** 公开列表和热门榜共用：转成 VO，批量补作者和 favorited。 */
+    private List<PatternListItemVO> toPatternListItemVOs(List<PatternSummaryRow> rows, Long viewerId) {
+        Map<Long, UserVO> authors = requireAuthors(rows.stream().map(PatternSummaryRow::userId).toList());
+        Set<Long> favorited = favoritedAmong(viewerId, rows.stream().map(PatternSummaryRow::id).toList());
+        return rows.stream()
+                .map(row -> PatternListItemVO.from(row, authors.get(row.userId()), favorited.contains(row.id())))
+                .toList();
+    }
+
+    /**
      * 发布、撤回之后按图纸当前的状态同步榜单：已发布就算分写入，否则移除（{@link PatternHotRank#addOrUpdatePatternScore}
      * 会重新读一次图纸）。
      * <p>
@@ -351,12 +378,7 @@ class PatternService {
      */
     PageResult<PatternListItemVO> listPublished(PageQuery query) {
         List<PatternSummaryRow> rows = patternMapper.selectByStatus(PatternStatus.PUBLISHED, query.offset(), query.size());
-        Map<Long, UserVO> authors = requireAuthors(rows.stream().map(PatternSummaryRow::userId).toList());
-        Set<Long> favorited = favoritedAmong(currentUserId(), rows.stream().map(PatternSummaryRow::id).toList());
-        List<PatternListItemVO> items = rows.stream()
-                .map(row -> PatternListItemVO.from(row, authors.get(row.userId()), favorited.contains(row.id())))
-                .toList();
-        return new PageResult<>(items, patternMapper.countByStatus(PatternStatus.PUBLISHED));
+        return new PageResult<>(toPatternListItemVOs(rows, currentUserId()), patternMapper.countByStatus(PatternStatus.PUBLISHED));
     }
 
     /** 公开接口里的当前用户 id，匿名为 null。 */

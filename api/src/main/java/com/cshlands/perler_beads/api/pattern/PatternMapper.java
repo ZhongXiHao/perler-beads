@@ -110,4 +110,13 @@ interface PatternMapper {
     /** 取消收藏：不看图纸状态，撤回、下架、删除后的图纸也能取消收藏。 */
     @Update("UPDATE pattern SET favorites = favorites - 1 WHERE id = #{patternId} AND favorites > 0")
     int decrementFavorites(@Param("patternId") long patternId);
+
+    /** 按 id 批量查这个状态、未删除的图纸（热门榜一页），顺序不保证。ids 不能为空。 */
+    List<PatternSummaryRow> selectPatternsByIds(@Param("ids") List<Long> ids, @Param("status") PatternStatus status);
+
+    /** 重建热门榜：按 id 分批扫描这个状态、未删除的图纸，只查算分要用的列。afterId 传上一批最后一个 id，第一批传 0。 */
+    @Select("SELECT id, favorites, ref_count, publish_time, create_time FROM pattern "
+            + "WHERE status = #{status} AND deleted = 0 AND id > #{afterId} ORDER BY id LIMIT #{limit}")
+    List<PatternScoreRow> selectScoreRowsAfter(@Param("status") PatternStatus status, @Param("afterId") long afterId,
+                                               @Param("limit") int limit);
 }
