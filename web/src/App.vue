@@ -53,6 +53,7 @@ async function onLogout() {
                 我的帖子
               </el-dropdown-item>
               <el-dropdown-item @click="router.push('/mine')">我的图纸</el-dropdown-item>
+              <el-dropdown-item @click="router.push('/favorites')">我的收藏</el-dropdown-item>
               <el-dropdown-item divided @click="onLogout">退出登录</el-dropdown-item>
             </el-dropdown-menu>
           </template>

@@ -58,6 +58,12 @@ const router = createRouter({
       meta: { auth: true, title: '我的图纸' },
     },
     {
+      path: '/favorites',
+      name: 'favorites',
+      component: () => import('@/views/FavoritesView.vue'),
+      meta: { auth: true, title: '我的收藏' },
+    },
+    {
       // 新建和编辑共用一条路由：第一次保存后 /editor → /editor/12 不会重新挂载组件
       path: '/editor/:id(\\d+)?',
       name: 'editor',

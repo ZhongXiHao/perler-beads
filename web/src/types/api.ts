@@ -155,6 +155,10 @@ export interface PatternDetail {
   palette: BeadColor[]
   /** Base64 */
   grid: string
+  /** 当前用户是否收藏过，匿名为 false */
+  favorited: boolean
+  /** 首次发布时间；从没发布过的草稿为 null，撤回后保留、再发布不变 */
+  publishTime: string | null
   createTime: string
   updateTime: string
 }
@@ -174,7 +178,7 @@ export interface PatternSummary {
   updateTime: string
 }
 
-/** 公开列表项：没有 status（一定是已发布），多了 createTime 和 author */
+/** 公开列表和热门榜的一项：没有 status（一定是已发布），多了 author、publishTime、favorited */
 export interface PatternListItem {
   id: number
   title: string
@@ -185,10 +189,41 @@ export interface PatternListItem {
   favorites: number
   refCount: number
   thumbnailUrl: string
+  /** 首次发布时间，列表里一定不为 null；公开列表按它倒序 */
+  publishTime: string
   createTime: string
   updateTime: string
   author: UserBrief
+  /** 当前用户是否收藏过，匿名为 false */
+  favorited: boolean
 }
+
+/** 收藏 / 取消收藏的结果 */
+export interface FavoriteResult {
+  favorited: boolean
+  favorites: number
+}
+
+/**
+ * 「我的收藏」的一项。按 state 判断：HIDDEN（被撤回或平台下架）只有 id、state、favoriteTime；
+ * 已删除的图纸后端已过滤。
+ */
+export type FavoriteItem =
+  | {
+      id: number
+      state: 'VISIBLE'
+      title: string
+      width: number
+      height: number
+      beadCount: number
+      colorCount: number
+      favorites: number
+      refCount: number
+      thumbnailUrl: string
+      author: UserBrief
+      favoriteTime: string
+    }
+  | { id: number; state: 'HIDDEN'; favoriteTime: string }
 
 export interface MinePatternQuery extends PageQuery {
   status?: PatternStatus

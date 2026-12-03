@@ -4,6 +4,8 @@ import type {
   BeadColor,
   BeadColorQuery,
   ColorUsage,
+  FavoriteItem,
+  FavoriteResult,
   MinePatternQuery,
   PageQuery,
   PageResult,
@@ -64,7 +66,32 @@ export async function listMyPatterns(query: MinePatternQuery): Promise<PageResul
   return res.data
 }
 
+/** 公开列表，按首次发布时间倒序 */
 export async function listPublicPatterns(query: PageQuery): Promise<PageResult<PatternListItem>> {
   const res = await http.get<PageResult<PatternListItem>>('/patterns', { params: query })
+  return res.data
+}
+
+/** 热门图纸榜，格式同公开列表。total 可能比实际能翻到的多一两条，越界页返回空 items */
+export async function listHotPatterns(query: PageQuery): Promise<PageResult<PatternListItem>> {
+  const res = await http.get<PageResult<PatternListItem>>('/patterns/hot', { params: query })
+  return res.data
+}
+
+/** 收藏，幂等。只能收藏已发布的；自己的草稿 / 平台下架返回 409 PATTERN_STATUS_INVALID */
+export async function favoritePattern(id: number, opts: Opts = {}): Promise<FavoriteResult> {
+  const res = await http.put<FavoriteResult>(`/patterns/${id}/favorite`, null, opts)
+  return res.data
+}
+
+/** 取消收藏，幂等，不看图纸状态（撤回、下架后也能取消） */
+export async function unfavoritePattern(id: number, opts: Opts = {}): Promise<FavoriteResult> {
+  const res = await http.delete<FavoriteResult>(`/patterns/${id}/favorite`, opts)
+  return res.data
+}
+
+/** 我的收藏，按收藏时间倒序 */
+export async function listFavoritePatterns(query: PageQuery): Promise<PageResult<FavoriteItem>> {
+  const res = await http.get<PageResult<FavoriteItem>>('/patterns/favorites', { params: query })
   return res.data
 }

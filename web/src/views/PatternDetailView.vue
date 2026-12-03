@@ -5,11 +5,12 @@ import { ElMessage } from 'element-plus'
 import { Camera, CopyDocument, Edit, Share } from '@element-plus/icons-vue'
 import { getPattern, getPatternColors } from '@/api/pattern'
 import { hasCode } from '@/api/http'
-import type { ColorUsage, PatternDetail, PatternStatus } from '@/types/api'
+import type { ColorUsage, FavoriteResult, PatternDetail, PatternStatus } from '@/types/api'
 import { decodeGrid } from '@/utils/grid'
 import { formatTime, STATUS_TAG, STATUS_TEXT } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
 import PatternCanvas from '@/components/PatternCanvas.vue'
+import FavoriteButton from '@/components/FavoriteButton.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -56,6 +57,12 @@ watch(
   { immediate: true },
 )
 
+function onFavorite(res: FavoriteResult) {
+  if (!pattern.value) return
+  pattern.value.favorited = res.favorited
+  pattern.value.favorites = res.favorites
+}
+
 async function copyList() {
   if (!usage.value || !pattern.value) return
   const lines = [
@@ -91,6 +98,19 @@ async function copyList() {
           </el-tag>
         </div>
         <div class="head-actions">
+          <!-- 只能收藏已发布的图纸：作者看自己的草稿 / 下架图纸时禁用，否则后端返回 409 -->
+          <el-tooltip :disabled="pattern.status === 'PUBLISHED'" content="发布后才能收藏" placement="bottom">
+            <span>
+              <FavoriteButton
+                :pattern-id="pattern.id"
+                :favorited="pattern.favorited"
+                :favorites="pattern.favorites"
+                :disabled="pattern.status !== 'PUBLISHED'"
+                label
+                @change="onFavorite"
+              />
+            </span>
+          </el-tooltip>
           <!-- 作者：发「发布图纸」帖（草稿会在发帖页先发布）；其他人：照着拼完了晒成品 -->
           <el-button
             v-if="isOwner && pattern.status !== 'OFF_SHELF'"
@@ -142,8 +162,10 @@ async function copyList() {
               <dd>{{ pattern.beadCount }} 颗 · {{ pattern.colorCount }} 色</dd>
               <dt>收藏</dt>
               <dd>{{ pattern.favorites }}</dd>
-              <dt>创建</dt>
-              <dd>{{ formatTime(pattern.createTime) }}</dd>
+              <!-- 首次发布时间：撤回再发布不变；从没发布过的草稿为 null -->
+              <dt>发布</dt>
+              <dd v-if="pattern.publishTime">{{ formatTime(pattern.publishTime) }}</dd>
+              <dd v-else class="muted">未发布（创建于 {{ formatTime(pattern.createTime) }}）</dd>
               <dt>更新</dt>
               <dd>{{ formatTime(pattern.updateTime) }}</dd>
             </dl>
