@@ -1,5 +1,8 @@
 <script setup lang="ts">
-/** 帖子列表的一项。点赞后直接改传入的 post（列表持有的对象），不重新拉列表 */
+/**
+ * 帖子列表的一项。内容（标题、图片、图纸）在前，作者放在右下角弱化显示：社区的主角是帖子和图纸。
+ * 点赞后直接改传入的 post（列表持有的对象），不重新拉列表。
+ */
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import type { LikeResult, Post } from '@/types/api'
@@ -28,18 +31,12 @@ function open() {
 
 <template>
   <article class="post panel" @click="open">
-    <header class="head">
-      <RouterLink :to="{ name: 'posts', query: { authorId: post.author.id } }" class="author" @click.stop>
-        <UserAvatar :user="post.author" :size="30" />
-        <span class="name">{{ post.author.nickName }}</span>
-      </RouterLink>
-      <span class="muted time">{{ formatTime(post.createTime) }}</span>
+    <h3 class="title">
       <el-tag :type="POST_TYPES[post.type].tag" size="small" effect="plain" class="type">
         {{ POST_TYPES[post.type].label }}
       </el-tag>
-    </header>
-
-    <h3 class="title">{{ post.title }}</h3>
+      <span>{{ post.title }}</span>
+    </h3>
     <p v-if="post.content" class="content">{{ post.content }}</p>
 
     <div v-if="thumbs.length" class="thumbs">
@@ -57,6 +54,16 @@ function open() {
     <footer class="foot">
       <LikeButton :post-id="post.id" :liked="post.liked" :like-count="post.likeCount" @change="onLike" />
       <span class="muted comments">💬 {{ post.commentCount }}</span>
+      <RouterLink
+        :to="{ name: 'posts', query: { authorId: post.author.id } }"
+        class="author"
+        :title="`只看 ${post.author.nickName} 的帖子`"
+        @click.stop
+      >
+        <UserAvatar :user="post.author" :size="20" />
+        <span class="name">{{ post.author.nickName }}</span>
+        <span class="time">· {{ formatTime(post.createTime) }}</span>
+      </RouterLink>
     </footer>
   </article>
 </template>
@@ -72,43 +79,15 @@ function open() {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.06);
 }
 
-.head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.author {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.name {
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.author:hover .name {
-  color: var(--el-color-primary);
-}
-
-.time {
-  font-size: 12px;
-  white-space: nowrap;
+.title {
+  margin: 0 0 4px;
+  font-size: 17px;
+  line-height: 1.5;
 }
 
 .type {
-  margin-left: auto;
-}
-
-.title {
-  margin: 12px 0 4px;
-  font-size: 17px;
-  line-height: 1.4;
+  margin-right: 8px;
+  vertical-align: 2px;
 }
 
 .content {
@@ -182,6 +161,34 @@ function open() {
 
 .comments {
   font-size: 13px;
+  white-space: nowrap;
+}
+
+/* 作者在右下角：小头像 + 灰色昵称和时间 */
+.author {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--app-text-2);
+}
+
+.author:hover .name {
+  color: var(--el-color-primary);
+}
+
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 10em;
+}
+
+.time {
+  white-space: nowrap;
+  font-size: 12px;
 }
 
 @media (max-width: 640px) {
@@ -190,6 +197,13 @@ function open() {
   }
   .thumbs {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .foot {
+    gap: 12px;
+  }
+  /* 手机上空间紧，时间只在详情页看 */
+  .time {
+    display: none;
   }
 }
 </style>
