@@ -17,4 +17,14 @@
     <select id="countFavorites" resultType="long">
         SELECT COUNT(*) <include refid="favoritesOfUser"/>
     </select>
+
+    <!-- user_id 必须一直带着；匿名和空集合由调用方直接返回，不进这里 -->
+    <select id="selectFavoritedPatternIds" resultType="long">
+        SELECT pattern_id
+        FROM favorite
+        WHERE user_id = #{userId} AND pattern_id IN
+        <foreach collection="patternIds" item="patternId" open="(" separator="," close=")">
+            #{patternId}
+        </foreach>
+    </select>
 </mapper>

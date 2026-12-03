@@ -19,6 +19,7 @@ record PatternVO(
         Integer colorCount,
         Integer favorites,
         Integer refCount,
+        boolean favorited,
         String thumbnailUrl,
         UserVO author,
         List<ColorVO> palette,
@@ -27,7 +28,7 @@ record PatternVO(
         Instant updateTime
 ) {
     /** colors 必须已按 palette 原顺序排列。 */
-    public static PatternVO fromPattern(PatternRow row, PatternDataRow data, List<ColorVO> colors, UserVO author) {
+    public static PatternVO fromPattern(PatternRow row, PatternDataRow data, List<ColorVO> colors, UserVO author, boolean favorited) {
         return new PatternVO(
                 row.id(),
                 row.title(),
@@ -42,6 +43,7 @@ record PatternVO(
                 row.colorCount(),
                 row.favorites(),
                 row.refCount(),
+                favorited,
                 row.thumbnailUrl(),
                 author,
                 colors,

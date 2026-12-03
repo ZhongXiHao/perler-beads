@@ -49,7 +49,7 @@ class PatternService {
         List<ColorVO> colors = getColors(patternDataRow.palette(), id);
 
         UserVO author = requireAuthors(List.of(row.userId())).get(row.userId());
-        return PatternVO.fromPattern(row, patternDataRow, colors, author);
+        return PatternVO.fromPattern(row, patternDataRow, colors, author, isFavorited(currentUserId(), id));
     }
 
     private List<ColorVO> getColors(String palette, Long id) {
@@ -335,10 +335,35 @@ class PatternService {
     PageResult<PatternListItemVO> listPublished(PageQuery query) {
         List<PatternSummaryRow> rows = patternMapper.selectByStatus(PatternStatus.PUBLISHED, query.offset(), query.size());
         Map<Long, UserVO> authors = requireAuthors(rows.stream().map(PatternSummaryRow::userId).toList());
+        Set<Long> favorited = favoritedAmong(currentUserId(), rows.stream().map(PatternSummaryRow::id).toList());
         List<PatternListItemVO> items = rows.stream()
-                .map(row -> PatternListItemVO.from(row, authors.get(row.userId())))
+                .map(row -> PatternListItemVO.from(row, authors.get(row.userId()), favorited.contains(row.id())))
                 .toList();
         return new PageResult<>(items, patternMapper.countByStatus(PatternStatus.PUBLISHED));
+    }
+
+    /** 公开接口里的当前用户 id，匿名为 null。 */
+    private static Long currentUserId() {
+        LoginUser viewer = UserHolder.get();
+        return viewer == null ? null : viewer.id();
+    }
+
+    /** 详情的 favorited：匿名一律 false、不查库；登录时按主键查一次。 */
+    private boolean isFavorited(Long viewerId, long patternId) {
+        return viewerId != null && favoriteMapper.exists(viewerId, patternId);
+    }
+
+    /**
+     * 列表的 favorited：这些图纸里当前用户收藏过哪些，一页一次查询。
+     * <p>
+     * 匿名和空页直接返回空集合、不查库：匿名时不能把 user_id 条件去掉（那样查的是「有没有人收藏过」）；
+     * 空集合会生成非法的 {@code IN ()}。
+     */
+    private Set<Long> favoritedAmong(Long viewerId, Collection<Long> patternIds) {
+        if (viewerId == null || patternIds.isEmpty()) {
+            return Set.of();
+        }
+        return new HashSet<>(favoriteMapper.selectFavoritedPatternIds(viewerId, patternIds));
     }
 
     /**

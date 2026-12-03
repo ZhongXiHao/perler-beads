@@ -17,9 +17,10 @@ record PatternListItemVO(
         String thumbnailUrl,
         Instant createTime,
         Instant updateTime,
-        UserVO author
+        UserVO author,
+        boolean favorited
 ) {
-    static PatternListItemVO from(PatternSummaryRow row, UserVO author) {
+    static PatternListItemVO from(PatternSummaryRow row, UserVO author, boolean favorited) {
         return new PatternListItemVO(
                 row.id(),
                 row.title(),
@@ -32,7 +33,8 @@ record PatternListItemVO(
                 row.thumbnailUrl(),
                 row.createTime(),
                 row.updateTime(),
-                author
+                author,
+                favorited
         );
     }
 }
