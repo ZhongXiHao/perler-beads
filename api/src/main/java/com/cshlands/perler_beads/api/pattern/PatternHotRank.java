@@ -58,7 +58,7 @@ class PatternHotRank {
         }
     }
 
-    /** 图纸删除（以后还有撤回、平台下架）后从榜单移除。失败只记日志：图纸已经删了，不能让接口返回 500。 */
+    /** 图纸删除后从榜单移除。失败只记日志：图纸已经删了，不能让接口返回 500。 */
     void deletePatternScore(long patternId) {
         try {
             stringRedisTemplate.opsForZSet().remove(HOT_RANK_KEY, String.valueOf(patternId));

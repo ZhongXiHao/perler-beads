@@ -23,6 +23,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -49,6 +50,8 @@ class PatternStatusIntegrationTest {
     private LoginSessions sessions;
     @Autowired
     private JdbcTemplate jdbc;
+    @Autowired
+    private StringRedisTemplate redis;
     @Autowired
     private JsonMapper json;
     @Autowired
@@ -85,6 +88,8 @@ class PatternStatusIntegrationTest {
             jdbc.update("DELETE FROM pattern_color WHERE pattern_id = ?", id);
             jdbc.update("DELETE FROM pattern_data WHERE pattern_id = ?", id);
             jdbc.update("DELETE FROM pattern WHERE id = ?", id);
+            // 通过接口发布会写入热门榜
+            redis.opsForZSet().remove(PatternHotRank.HOT_RANK_KEY, String.valueOf(id));
         }
         sessions.remove(authorToken);
         sessions.remove(otherToken);

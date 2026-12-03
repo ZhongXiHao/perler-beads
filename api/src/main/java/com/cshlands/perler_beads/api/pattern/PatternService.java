@@ -193,16 +193,33 @@ class PatternService {
 
     /**
      * 发布：DRAFT → PUBLISHED。已发布时幂等返回，平台下架时 409，空图纸 409 PATTERN_EMPTY。
+     * 成功后加入热门榜（撤回再发布继承原来的热度）。
      */
     PatternVO publish(long patternId) {
-        return transition(patternId, PatternStatus.DRAFT, PatternStatus.PUBLISHED);
+        PatternVO detail = transition(patternId, PatternStatus.DRAFT, PatternStatus.PUBLISHED);
+        syncHotRank(patternId);
+        return detail;
     }
 
     /**
-     * 作者撤回：PUBLISHED → DRAFT。已是草稿时幂等返回，平台下架时 409。
+     * 作者撤回：PUBLISHED → DRAFT。已是草稿时幂等返回，平台下架时 409。成功后移出热门榜。
      */
     PatternVO unpublish(long patternId) {
-        return transition(patternId, PatternStatus.PUBLISHED, PatternStatus.DRAFT);
+        PatternVO detail = transition(patternId, PatternStatus.PUBLISHED, PatternStatus.DRAFT);
+        syncHotRank(patternId);
+        return detail;
+    }
+
+    /**
+     * 发布、撤回之后按图纸当前的状态同步榜单：已发布就算分写入，否则移除（{@link PatternHotRank#addOrUpdatePatternScore}
+     * 会重新读一次图纸）。
+     * <p>
+     * 撤回不能直接 ZREM：transition 没有事务，撤回的 UPDATE 和 ZREM 之间如果有一次发布完成了（UPDATE 加 ZADD），
+     * 后到的 ZREM 会把已发布的图纸移出榜单。按当前状态算，谁后执行都以库里的状态为准。
+     * 幂等分支也同步一次：结果不变，还能顺手修正之前不一致的数据。只有 transition 抛异常（404、409）时不动榜单。
+     */
+    private void syncHotRank(long patternId) {
+        patternHotRank.addOrUpdatePatternScore(patternId);
     }
 
     /**
