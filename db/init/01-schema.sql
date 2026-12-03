@@ -135,7 +135,7 @@ CREATE TABLE `pattern` (
     `update_time`   DATETIME          NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`),
     KEY `idx_user_time` (`user_id`, `create_time`) COMMENT '我的图纸',
-    KEY `idx_status_time` (`status`, `create_time`) COMMENT '已发布图纸列表'
+    KEY `idx_status_publish_time` (`status`, `publish_time`) COMMENT '公开列表，按首次发布时间'
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '图纸元数据（列表页只查这张表）';
 
 CREATE TABLE `pattern_data` (

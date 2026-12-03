@@ -83,7 +83,7 @@ class PatternController {
         return patternService.listMine(PageQuery.of(page, size), status);
     }
 
-    /** 公开图纸列表：只含已发布，按创建时间倒序，带作者信息。分页规则同「我的图纸」。 */
+    /** 公开图纸列表：只含已发布，按首次发布时间倒序，带作者信息。分页规则同「我的图纸」。 */
     @PublicApi
     @GetMapping
     PageResult<PatternListItemVO> listPublished(@RequestParam(required = false) Integer page,

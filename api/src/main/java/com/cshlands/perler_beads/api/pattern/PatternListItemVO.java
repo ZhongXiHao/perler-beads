@@ -4,7 +4,7 @@ import java.time.Instant;
 
 import com.cshlands.perler_beads.api.user.UserVO;
 
-/** 公开图纸列表的一项：图纸摘要 + 作者。列表只含已发布的图纸，所以不带 status。 */
+/** 公开图纸列表（和热门榜）的一项：图纸摘要 + 作者。只含已发布的图纸，所以不带 status，publishTime 一定不为 null。 */
 record PatternListItemVO(
         Long id,
         String title,
@@ -15,6 +15,7 @@ record PatternListItemVO(
         Integer favorites,
         Integer refCount,
         String thumbnailUrl,
+        Instant publishTime,
         Instant createTime,
         Instant updateTime,
         UserVO author,
@@ -31,6 +32,7 @@ record PatternListItemVO(
                 row.favorites(),
                 row.refCount(),
                 row.thumbnailUrl(),
+                row.publishTime(),
                 row.createTime(),
                 row.updateTime(),
                 author,

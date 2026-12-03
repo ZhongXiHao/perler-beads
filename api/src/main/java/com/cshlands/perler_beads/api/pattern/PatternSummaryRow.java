@@ -20,6 +20,7 @@ record PatternSummaryRow(
         Integer refCount,
         PatternStatus status,
         String thumbnailUrl,
+        Instant publishTime,
         Instant createTime,
         Instant updateTime
 ) {

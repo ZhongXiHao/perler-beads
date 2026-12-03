@@ -1,6 +1,7 @@
 package com.cshlands.perler_beads.api.pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -139,6 +140,24 @@ class PatternStatusIntegrationTest {
         action(authorToken, "publish").andExpect(status().isOk());
 
         assertThat(publishTime()).isEqualTo("2026-01-01 00:00:00");
+    }
+
+    @Test
+    void detailCarriesPublishTime() throws Exception {
+        // 草稿从没发布过：null（字段在，值为 null）
+        mvc.perform(get("/patterns/{id}", patternId).header(HttpHeaders.AUTHORIZATION, "Bearer " + authorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.publishTime").value(nullValue()));
+
+        action(authorToken, "publish")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.publishTime").value(publishTime().replace(' ', 'T') + "Z"));
+        String firstPublish = publishTime();
+
+        // 撤回后保留，详情照样返回
+        action(authorToken, "unpublish")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.publishTime").value(firstPublish.replace(' ', 'T') + "Z"));
     }
 
     @Test

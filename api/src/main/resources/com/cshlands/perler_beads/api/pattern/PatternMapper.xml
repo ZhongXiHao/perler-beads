@@ -11,7 +11,7 @@
     <!-- 列表要的列，顺序必须和 PatternSummaryRow 的构造器参数一致。只查 pattern 表，不碰 pattern_data 的 BLOB -->
     <sql id="summaryColumns">
         id, user_id, title, width, height, bead_count, color_count, favorites, ref_count,
-        status, thumbnail_url, create_time, update_time
+        status, thumbnail_url, publish_time, create_time, update_time
     </sql>
 
     <insert id="insertColors">
@@ -56,7 +56,8 @@
         <include refid="mineWhere"/>
     </select>
 
-    <!-- 按状态查所有人的图纸（公开列表传 PUBLISHED）。按 create_time 倒序，能用上索引 idx_status_time (status, create_time) -->
+    <!-- 按状态查所有人的图纸（公开列表传 PUBLISHED）。按首次发布时间倒序，能用上索引 idx_status_publish_time (status, publish_time)。
+         按 create_time 的话先画几天草稿再发布的图纸一发布就排在很后面；publish_time 只在第一次发布时写，撤回再发布顶不到最前面 -->
     <sql id="statusWhere">
         WHERE status = #{status} AND deleted = 0
     </sql>
@@ -65,7 +66,7 @@
         SELECT <include refid="summaryColumns"/>
         FROM pattern
         <include refid="statusWhere"/>
-        ORDER BY create_time DESC, id DESC
+        ORDER BY publish_time DESC, id DESC
         LIMIT #{limit} OFFSET #{offset}
     </select>
 

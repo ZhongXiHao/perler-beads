@@ -16,6 +16,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -45,6 +46,8 @@ class PatternListIntegrationTest {
     @Autowired
     private JdbcTemplate jdbc;
     @Autowired
+    private StringRedisTemplate redis;
+    @Autowired
     private JsonMapper json;
 
     private String user1;
@@ -63,6 +66,8 @@ class PatternListIntegrationTest {
             jdbc.update("DELETE FROM pattern_color WHERE pattern_id = ?", id);
             jdbc.update("DELETE FROM pattern_data WHERE pattern_id = ?", id);
             jdbc.update("DELETE FROM pattern WHERE id = ?", id);
+            // 撤回再发布的用例经过发布接口，会写热门榜
+            redis.opsForZSet().remove(PatternHotRank.HOT_RANK_KEY, String.valueOf(id));
         }
         sessions.remove(user1);
         sessions.remove(user2);
@@ -169,17 +174,53 @@ class PatternListIntegrationTest {
     }
 
     @Test
-    void publishedListIsOrderedByCreateTimeDesc() throws Exception {
-        long older = create(user1, "c-older");
-        long newer = create(user2, "c-newer");
-        setStatus(older, PatternStatus.PUBLISHED);
-        setStatus(newer, PatternStatus.PUBLISHED);
-        // 先建的那张最近被修改过：公开列表仍按创建时间排，不受影响
-        jdbc.update("UPDATE pattern SET create_time = NOW() - INTERVAL 1 DAY, update_time = NOW() + INTERVAL 1 HOUR "
-                + "WHERE id = ?", older);
+    void publishedListIsOrderedByFirstPublishTimeDesc() throws Exception {
+        long draftedEarly = create(user1, "t-drafted-early");
+        long draftedLate = create(user2, "t-drafted-late");
+        setStatus(draftedEarly, PatternStatus.PUBLISHED);
+        setStatus(draftedLate, PatternStatus.PUBLISHED);
+        // 先建的草稿画了一天、最后才发布：按首次发布时间排在前面，不看创建时间和修改时间
+        jdbc.update("UPDATE pattern SET create_time = UTC_TIMESTAMP() - INTERVAL 1 DAY, "
+                + "publish_time = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE id = ?", draftedEarly);
+        jdbc.update("UPDATE pattern SET publish_time = UTC_TIMESTAMP() - INTERVAL 1 HOUR, "
+                + "update_time = UTC_TIMESTAMP() + INTERVAL 1 HOUR WHERE id = ?", draftedLate);
 
         String body = getJson(get("/patterns").param("size", "50"), null);
-        assertThat(ourIds(body)).containsExactly(newer, older);
+        assertThat(ourIds(body)).containsExactly(draftedEarly, draftedLate);
+    }
+
+    @Test
+    void republishDoesNotMovePatternToTheTop() throws Exception {
+        long first = create(user1, "r-first");
+        long second = create(user1, "r-second");
+        setStatus(first, PatternStatus.PUBLISHED);
+        setStatus(second, PatternStatus.PUBLISHED);
+        jdbc.update("UPDATE pattern SET publish_time = UTC_TIMESTAMP() - INTERVAL 2 HOUR WHERE id = ?", first);
+        jdbc.update("UPDATE pattern SET publish_time = UTC_TIMESTAMP() - INTERVAL 1 HOUR WHERE id = ?", second);
+
+        // 先发布的那张撤回再发布：首次发布时间不变，仍排在后面
+        mvc.perform(post("/patterns/{id}/unpublish", first).header(HttpHeaders.AUTHORIZATION, "Bearer " + user1))
+                .andExpect(status().isOk());
+        mvc.perform(post("/patterns/{id}/publish", first).header(HttpHeaders.AUTHORIZATION, "Bearer " + user1))
+                .andExpect(status().isOk());
+
+        String body = getJson(get("/patterns").param("size", "50"), null);
+        assertThat(ourIds(body)).containsExactly(second, first);
+    }
+
+    @Test
+    void publishedListCarriesPublishTimeButMineDoesNot() throws Exception {
+        long id = create(user1, "pt");
+        setStatus(id, PatternStatus.PUBLISHED);
+        String inDb = jdbc.queryForObject("SELECT CAST(publish_time AS CHAR) FROM pattern WHERE id = ?", String.class, id);
+
+        String published = getJson(get("/patterns").param("size", "50"), null);
+        List<String> times = JsonPath.read(published, "$.items[?(@.id == " + id + ")].publishTime");
+        assertThat(times).containsExactly(inDb.replace(' ', 'T') + "Z");
+
+        // 「我的图纸」按修改时间排，不带 publishTime
+        String mine = getJson(get("/patterns/mine").param("size", "50"), user1);
+        assertThat((List<?>) JsonPath.read(mine, "$.items[?(@.publishTime)]")).isEmpty();
     }
 
     @Test
@@ -234,7 +275,9 @@ class PatternListIntegrationTest {
         return jdbc.queryForObject("SELECT COUNT(*) FROM pattern WHERE " + where, Long.class);
     }
 
+    /** 和发布接口一样：改成已发布、平台下架时补上首次发布时间（已有就不改）。公开列表按它排序。 */
     private void setStatus(long id, PatternStatus status) {
-        jdbc.update("UPDATE pattern SET status = ? WHERE id = ?", status.code(), id);
+        jdbc.update("UPDATE pattern SET status = ?, publish_time = IF(? = 0, publish_time, "
+                + "COALESCE(publish_time, UTC_TIMESTAMP())) WHERE id = ?", status.code(), status.code(), id);
     }
 }

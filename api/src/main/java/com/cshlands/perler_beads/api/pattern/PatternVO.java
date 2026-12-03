@@ -24,6 +24,8 @@ record PatternVO(
         UserVO author,
         List<ColorVO> palette,
         byte[] grid,
+        /* 首次发布时间，从没发布过的草稿为 null；撤回后保留 */
+        Instant publishTime,
         Instant createTime,
         Instant updateTime
 ) {
@@ -48,6 +50,7 @@ record PatternVO(
                 author,
                 colors,
                 data.grid(),
+                row.publishTime(),
                 row.createTime(),
                 row.updateTime()
         );

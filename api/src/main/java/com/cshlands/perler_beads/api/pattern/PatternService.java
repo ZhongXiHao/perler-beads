@@ -371,7 +371,7 @@ class PatternService {
     }
 
     /**
-     * 公开列表：已发布的图纸，按 create_time 倒序。
+     * 公开列表：已发布的图纸，按首次发布时间 publish_time 倒序。
      * <p>
      * 作者信息分两步查：先查出本页图纸，再按 user_id 用一次 IN 查询批量补全，不对每张图纸单独查（避免 N+1），
      * 也不在图纸的 SQL 里 join user 表（user 表属于 user 模块）。
