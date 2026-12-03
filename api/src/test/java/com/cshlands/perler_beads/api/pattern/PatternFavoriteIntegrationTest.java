@@ -465,7 +465,7 @@ class PatternFavoriteIntegrationTest {
     /** 没有引用时热度就是收藏数，时间项按 publish_time。 */
     private static double expectedScore(long favorites) {
         long publishSeconds = Instant.parse("2026-06-01T00:00:00Z").getEpochSecond();
-        return Math.log10(Math.max(favorites, 1)) + publishSeconds / 45000.0;
+        return Math.log10(favorites + 1) + publishSeconds / 45000.0;
     }
 
     /** 3×2 的图纸；已发布的写入 publish_time。用 KeyHolder 取自增 id。 */

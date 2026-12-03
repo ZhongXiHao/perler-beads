@@ -305,7 +305,7 @@ class PatternRefServiceIntegrationTest {
 
         add(published, null);
 
-        double expected = Math.log10(2) + Instant.parse("2026-01-01T00:00:00Z").getEpochSecond() / 45000.0;
+        double expected = Math.log10(2 + 1) + Instant.parse("2026-01-01T00:00:00Z").getEpochSecond() / 45000.0;
         assertThat(score(published)).isCloseTo(expected, within(1e-9));
     }
 
@@ -325,7 +325,7 @@ class PatternRefServiceIntegrationTest {
     private double expectedScore(long patternId, long heat) {
         long createSeconds = jdbc.queryForObject("SELECT UNIX_TIMESTAMP(create_time) FROM pattern WHERE id = ?",
                 Long.class, patternId);
-        return Math.log10(Math.max(heat, 1)) + createSeconds / 45000.0;
+        return Math.log10(heat + 1) + createSeconds / 45000.0;
     }
 
     private int refCount(long patternId) {

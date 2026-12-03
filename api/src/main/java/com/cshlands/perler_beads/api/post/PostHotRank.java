@@ -13,7 +13,7 @@ import java.util.Set;
  * 热门帖子榜：{@code rank:post:hot} → ZSET，member 是帖子 id，score 是热门分数。
  * <pre>
  * 热度 = 点赞数 + 2 × 评论人数（不含帖子作者）
- * 分数 = log10(max(热度, 1)) + 发帖时间（秒） / 45000
+ * 分数 = log10(热度 + 1) + 发帖时间（秒） / 45000
  * </pre>
  * 分数由 MySQL 里的计数算出来，用 ZADD 写绝对值：重复执行结果一样，Redis 的数据丢了也能重建。
  * 时间项在发帖时就固定了，分数不随时间变化，只在点赞、评论变化后重新算。
@@ -34,7 +34,8 @@ class PostHotRank {
     private double calculateScore(PostRow post) {
         long commenters = commentMapper.countCommenters(post.id(), post.userId());
         long heat = post.liked() + 2 * commenters;
-        return Math.log10(Math.max(heat, 1)) + post.createTime().getEpochSecond() / 45000.0;
+        // + 1 而不是 max(热度, 1)：热度 0 和 1 都算成 0 的话，第一个赞对排名没有任何作用
+        return Math.log10(heat + 1) + post.createTime().getEpochSecond() / 45000.0;
     }
 
     /** 重新计算并写入帖子的热门分数。帖子不存在或已删除时不写；任何失败只记日志，不影响调用方。 */

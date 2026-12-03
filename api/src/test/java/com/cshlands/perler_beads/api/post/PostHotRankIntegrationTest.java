@@ -107,7 +107,7 @@ class PostHotRankIntegrationTest {
                 .andReturn().getResponse().getContentAsString();
         long id = ((Number) JsonPath.read(body, "$.id")).longValue();
 
-        assertThat(heat(id)).isCloseTo(1, within(1e-6));   // 热度 0 按 1 算，log10(1) = 0，分数只有时间项
+        assertThat(heat(id)).isCloseTo(0, within(1e-6));   // log10(0 + 1) = 0，分数只有时间项
     }
 
     @Test
@@ -115,7 +115,7 @@ class PostHotRankIntegrationTest {
         long id = newPost(FUTURE);
 
         perform(put("/posts/{id}/like", id), user2);
-        assertThat(heat(id)).isCloseTo(1, within(1e-6));
+        assertThat(heat(id)).isCloseTo(1, within(1e-6));   // 第一个赞就让分数变高
         perform(put("/posts/{id}/like", id), user3);
         assertThat(heat(id)).isCloseTo(2, within(1e-6));
         perform(delete("/posts/{id}/like", id), user3);
@@ -302,12 +302,12 @@ class PostHotRankIntegrationTest {
         return redis.opsForZSet().score(KEY, String.valueOf(postId));
     }
 
-    /** 从分数里减掉时间项，还原出热度（热度为 0 时是 1）。 */
+    /** 从分数里减掉时间项，还原出热度：分数 = log10(热度 + 1) + 时间项。 */
     private double heat(long postId) {
         Double score = score(postId);
         assertThat(score).as("帖子 %d 不在榜单里", postId).isNotNull();
         Timestamp createTime = jdbc.queryForObject("SELECT create_time FROM post WHERE id = ?", Timestamp.class, postId);
-        return Math.pow(10, score - createTime.toInstant().getEpochSecond() / 45000.0);
+        return Math.pow(10, score - createTime.toInstant().getEpochSecond() / 45000.0) - 1;
     }
 
     /** 用户 1 的晒成品帖，直接插入，不经过发帖接口，所以一开始不在榜单里。 */

@@ -18,7 +18,7 @@ import java.util.stream.Collectors;
  * 热门图纸榜：{@code rank:pattern:hot} → ZSET，member 是图纸 id，score 是热门分数。
  * <pre>
  * 热度 = 收藏数 + 2 × 被引用数
- * 分数 = log10(max(热度, 1)) + 首次发布时间（秒） / 45000
+ * 分数 = log10(热度 + 1) + 首次发布时间（秒） / 45000
  * </pre>
  * 分数只由 pattern 一行的字段算出来，用 ZADD 写绝对值：重复执行结果一样，Redis 的数据丢了也能只扫 pattern 表重建。
  * 只有已发布、未删除的图纸在榜上。写榜单的方法失败都只记日志，不影响收藏、发帖、删除等调用方的结果。
@@ -52,7 +52,8 @@ class PatternHotRank implements ApplicationRunner {
         // 已发布的图纸都有 publish_time（发布时写入，旧数据用 create_time 回填）；
         // 直接用 SQL 插入的已发布图纸（测试、手工数据）没有，退回到创建时间，不让一张图纸的数据问题弄坏整个榜单
         Instant publishedAt = publishTime != null ? publishTime : createTime;
-        return Math.log10(Math.max(heat, 1)) + publishedAt.getEpochSecond() / 45000.0;
+        // + 1 而不是 max(热度, 1)：热度 0 和 1 都算成 0 的话，第一次收藏对排名没有任何作用
+        return Math.log10(heat + 1) + publishedAt.getEpochSecond() / 45000.0;
     }
 
     /**
