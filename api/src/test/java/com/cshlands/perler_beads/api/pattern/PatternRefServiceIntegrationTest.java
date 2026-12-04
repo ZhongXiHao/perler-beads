@@ -248,6 +248,21 @@ class PatternRefServiceIntegrationTest {
                 .isInstanceOf(IllegalStateException.class);
     }
 
+    @Test
+    void referenceCountChangesKeepUpdateTime() {
+        // update_time 只表示内容或状态最近一次修改；被引用不算，否则作者的「我的图纸」顺序会被别人发帖打乱
+        String old = "2020-01-01 00:00:00";
+        jdbc.update("UPDATE pattern SET update_time = ? WHERE id = ?", old, published);
+
+        add(published, null);
+        assertThat(refCount(published)).isEqualTo(1);
+        assertThat(updateTime(published)).isEqualTo(old);
+
+        remove(published);
+        assertThat(refCount(published)).isZero();
+        assertThat(updateTime(published)).isEqualTo(old);
+    }
+
     // ---------------------------------------------------------------- 热门图纸榜
 
     @Test
@@ -326,6 +341,11 @@ class PatternRefServiceIntegrationTest {
         long createSeconds = jdbc.queryForObject("SELECT UNIX_TIMESTAMP(create_time) FROM pattern WHERE id = ?",
                 Long.class, patternId);
         return Math.log10(heat + 1) + createSeconds / 45000.0;
+    }
+
+    /** 按字符串比较：JDBC 按 UTC 读 DATETIME，和按本机时区解释的 Timestamp 比较会差 8 小时。 */
+    private String updateTime(long patternId) {
+        return jdbc.queryForObject("SELECT CAST(update_time AS CHAR) FROM pattern WHERE id = ?", String.class, patternId);
     }
 
     private int refCount(long patternId) {

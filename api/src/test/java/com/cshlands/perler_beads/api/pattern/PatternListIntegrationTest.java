@@ -3,6 +3,7 @@ package com.cshlands.perler_beads.api.pattern;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
@@ -63,6 +64,7 @@ class PatternListIntegrationTest {
     void cleanUp() {
         List<Long> ids = jdbc.queryForList("SELECT id FROM pattern WHERE title LIKE ?", Long.class, TITLE_PREFIX + "%");
         for (Long id : ids) {
+            jdbc.update("DELETE FROM favorite WHERE pattern_id = ?", id);
             jdbc.update("DELETE FROM pattern_color WHERE pattern_id = ?", id);
             jdbc.update("DELETE FROM pattern_data WHERE pattern_id = ?", id);
             jdbc.update("DELETE FROM pattern WHERE id = ?", id);
@@ -118,6 +120,22 @@ class PatternListIntegrationTest {
 
         String body = getJson(get("/patterns/mine").param("size", "50"), user1);
         assertThat(ourIds(body)).containsExactly(older, newer);
+    }
+
+    @Test
+    void beingFavoritedDoesNotReorderMine() throws Exception {
+        long older = create(user1, "f-older");
+        long newer = create(user1, "f-newer");
+        setStatus(older, PatternStatus.PUBLISHED);
+        // 两张的 update_time 都写明，且都早于现在：收藏如果刷新了 update_time，older 就会排到最前面
+        jdbc.update("UPDATE pattern SET update_time = UTC_TIMESTAMP() - INTERVAL 2 HOUR WHERE id = ?", older);
+        jdbc.update("UPDATE pattern SET update_time = UTC_TIMESTAMP() - INTERVAL 1 HOUR WHERE id = ?", newer);
+
+        mvc.perform(put("/patterns/{id}/favorite", older).header(HttpHeaders.AUTHORIZATION, "Bearer " + user2))
+                .andExpect(status().isOk());
+
+        String body = getJson(get("/patterns/mine").param("size", "50"), user1);
+        assertThat(ourIds(body)).containsExactly(newer, older);
     }
 
     @Test

@@ -57,6 +57,7 @@ class PatternFavoriteIntegrationTest {
     private static final long AUTHOR = 1L;
     private static final long OTHER = 2L;
     private static final String PUBLISH_TIME = "2026-06-01 00:00:00";
+    private static final String OLD_UPDATE_TIME = "2020-01-01 00:00:00";
 
     @Autowired
     private MockMvc mvc;
@@ -357,6 +358,20 @@ class PatternFavoriteIntegrationTest {
         assertThat(score(published)).isNull();
     }
 
+    @Test
+    void favoriteAndUnfavoriteKeepUpdateTime() throws Exception {
+        // update_time 是 ON UPDATE CURRENT_TIMESTAMP，计数的 UPDATE 不写 update_time = update_time 就会被刷新
+        jdbc.update("UPDATE pattern SET update_time = ? WHERE id = ?", OLD_UPDATE_TIME, published);
+
+        favorite(otherToken, published).andExpect(status().isOk());
+        assertThat(favorites(published)).isEqualTo(1);
+        assertThat(updateTime(published)).isEqualTo(OLD_UPDATE_TIME);
+
+        unfavorite(otherToken, published).andExpect(status().isOk());
+        assertThat(favorites(published)).isZero();
+        assertThat(updateTime(published)).isEqualTo(OLD_UPDATE_TIME);
+    }
+
     // ---------------------------------------------------------------- 热门图纸榜
 
     @Test
@@ -451,6 +466,11 @@ class PatternFavoriteIntegrationTest {
 
     private int favorites(long patternId) {
         return jdbc.queryForObject("SELECT favorites FROM pattern WHERE id = ?", Integer.class, patternId);
+    }
+
+    /** 按字符串比较：JDBC 按 UTC 读 DATETIME，和按本机时区解释的 Timestamp 比较会差 8 小时。 */
+    private String updateTime(long patternId) {
+        return jdbc.queryForObject("SELECT CAST(update_time AS CHAR) FROM pattern WHERE id = ?", String.class, patternId);
     }
 
     private int favoriteRows(long userId, long patternId) {

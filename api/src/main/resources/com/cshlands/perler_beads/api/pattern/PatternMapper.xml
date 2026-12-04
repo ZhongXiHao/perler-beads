@@ -88,9 +88,10 @@
         </foreach>
     </select>
 
-    <!-- 引用时的条件写进 UPDATE：挡住「检查时已发布，更新前刚被撤回或删除」。status 由 Service 传入，SQL 不写死编码 -->
+    <!-- 引用时的条件写进 UPDATE：挡住「检查时已发布，更新前刚被撤回或删除」。status 由 Service 传入，SQL 不写死编码。
+         update_time = update_time：计数变化不刷新 update_time，原因见 PatternMapper 里计数方法前的注释 -->
     <update id="incrementRefCount">
-        UPDATE pattern SET ref_count = ref_count + 1
+        UPDATE pattern SET ref_count = ref_count + 1, update_time = update_time
         WHERE id = #{patternId} AND status = #{status} AND deleted = 0
         <if test="requiredAuthorId != null">AND user_id = #{requiredAuthorId}</if>
     </update>

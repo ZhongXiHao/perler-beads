@@ -83,7 +83,7 @@ interface PatternMapper {
     long countMine(@Param("userId") Long userId, @Param("status") PatternStatus status);
 
     /**
-     * 所有人的、指定状态且未删除的图纸，按 create_time、id 倒序。
+     * 所有人的、指定状态且未删除的图纸，按 publish_time、id 倒序。
      * 只表达「怎么查」；「公开列表只看已发布」这条业务规则在 PatternService.listPublished 里。
      */
     List<PatternSummaryRow> selectByStatus(@Param("status") PatternStatus status,
@@ -95,20 +95,25 @@ interface PatternMapper {
     /** 按 id 批量查图纸，不过滤 deleted（帖子要区分「已删除」和「暂不可见」）。ids 不能为空。 */
     List<PatternRow> selectRefsByIds(@Param("ids") List<Long> ids);
 
-    /** 帖子引用图纸：图纸必须是 status 状态（帖子传 PUBLISHED）、未删除；requiredAuthorId 不为 null 时还要求是该作者的图纸。 */
+    // ---- 计数：incrementRefCount、decrementRefCount、incrementFavorites、decrementFavorites ----
+    // 四条 UPDATE 都写 update_time = update_time：update_time 是 ON UPDATE CURRENT_TIMESTAMP，任何一列的值变了
+    // MySQL 都会自动刷新它。计数不是图纸的内容，update_time 只表示内容或状态最近一次修改：
+    // 否则被收藏、被引用的图纸会被顶到「我的图纸」（按 update_time 排序）最前面，元数据缓存里的 updateTime 也会和库里不一致。
+
+    /** 帖子引用图纸：图纸必须是 status 状态（帖子传 PUBLISHED）、未删除；requiredAuthorId 不为 null 时还要求是该作者的图纸。SQL 在 XML 里。 */
     int incrementRefCount(@Param("patternId") long patternId, @Param("status") PatternStatus status,
                           @Param("requiredAuthorId") Long requiredAuthorId);
 
     /** 帖子删除时释放引用：不看图纸状态（撤回、删除后也要减），减到 0 为止。 */
-    @Update("UPDATE pattern SET ref_count = ref_count - 1 WHERE id = #{patternId} AND ref_count > 0")
+    @Update("UPDATE pattern SET ref_count = ref_count - 1, update_time = update_time WHERE id = #{patternId} AND ref_count > 0")
     int decrementRefCount(@Param("patternId") long patternId);
 
     /** 收藏：只能收藏已发布的图纸，草稿和平台下架的图纸不允许收藏。 */
-    @Update("UPDATE pattern SET favorites = favorites + 1 WHERE id = #{patternId} AND status = #{status} AND deleted = 0")
+    @Update("UPDATE pattern SET favorites = favorites + 1, update_time = update_time WHERE id = #{patternId} AND status = #{status} AND deleted = 0")
     int incrementFavorites(@Param("patternId") long patternId, @Param("status") PatternStatus status);
 
     /** 取消收藏：不看图纸状态，撤回、下架、删除后的图纸也能取消收藏。 */
-    @Update("UPDATE pattern SET favorites = favorites - 1 WHERE id = #{patternId} AND favorites > 0")
+    @Update("UPDATE pattern SET favorites = favorites - 1, update_time = update_time WHERE id = #{patternId} AND favorites > 0")
     int decrementFavorites(@Param("patternId") long patternId);
 
     /** 按 id 批量查这个状态、未删除的图纸（热门榜一页），顺序不保证。ids 不能为空。 */
