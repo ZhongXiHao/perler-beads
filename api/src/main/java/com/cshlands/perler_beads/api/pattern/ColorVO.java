@@ -7,5 +7,7 @@ record ColorVO(
         Boolean isDark,
         Integer series
 ) {
-
+    static ColorVO fromRow(ColorRow row) {
+        return new ColorVO(row.id(), row.code(), row.hex(), row.isDark(), row.series());
+    }
 }

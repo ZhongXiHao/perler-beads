@@ -61,15 +61,14 @@ class PatternService {
             throw new IllegalStateException("图纸 " + id + " 的调色板 JSON 解析失败，palette=" + palette, e);
         }
 
-        // 保存时已校验 palette 不重复，所以查到的色号数量和 palette 长度一致，才说明每个 id 都查到了
-        Map<Integer, ColorVO> byId = colorService.getColorsByIds(paletteList).stream()
-                .collect(Collectors.toMap(ColorVO::id, c -> c));
-        if (byId.size() != paletteList.size()) {
+        // getColorsByIds 按传入的顺序返回、跳过查不到的 id：数量和 palette 长度一致，才说明每个 id 都查到了
+        List<ColorVO> colors = colorService.getColorsByIds(paletteList);
+        if (colors.size() != paletteList.size()) {
             throw new IllegalStateException("图纸 " + id + " 的调色板中有不存在的色号，palette=" + palette
-                    + "，查到的色号=" + byId.keySet());
+                    + "，查到的色号=" + colors.stream().map(ColorVO::id).toList());
         }
-        // 必须按 palette 原顺序排列：前端用 palette[v - 1] 取格子颜色
-        return paletteList.stream().map(byId::get).toList();
+        // 已经是 palette 原顺序：前端用 palette[v - 1] 取格子颜色
+        return colors;
     }
 
     private static PatternRow requireVisible(PatternRow row) {
@@ -131,7 +130,7 @@ class PatternService {
         }
 
         String brand = request.brand();
-        // TODO: 后期加上 Redis 缓存，避免频繁查询数据库
+        // 色卡在进程内存里（ColorService），不查库
         Set<Integer> colorSet = colorService.getColors(brand, null).stream().map(ColorVO::id).collect(Collectors.toSet());
         if (colorSet.isEmpty()) {
             throw new BizException(PatternErrorCode.PATTERN_PALETTE_INVALID, "品牌不存在或没有颜色");
@@ -334,7 +333,7 @@ class PatternService {
         Map<Integer, Integer> counts = patternMapper.selectPatternColorsById(id).stream()
                 .collect(Collectors.toMap(PatternColorRow::colorId, PatternColorRow::cnt));
         if (counts.isEmpty()) {
-            // 空图纸没有用色记录；也避免 getColorsByIds 收到空列表生成非法的 IN ()
+            // 空图纸没有用色记录，直接返回空清单
             return new ColorUsageVO(row.beadCount(), List.of());
         }
 
