@@ -35,11 +35,34 @@ class PatternService {
     private static final TypeReference<List<Integer>> PALETTE_TYPE = new TypeReference<>() {
     };
 
+    /**
+     * 图纸详情（GET /patterns/{id}）：看不到的图纸 404。
+     * <p>
+     * 只查一次 pattern 行，可见性判断和组装用同一份数据。分开查两次的话，两次之间图纸被撤回，
+     * 判断时还是已发布、返回的却是草稿内容（复现过）；也多一次查询。以后加缓存时，第一行改成从缓存取元数据。
+     */
     PatternVO getDetail(Long patternId) {
-        PatternRow row = patternMapper.selectPatternById(patternId);
-        // 图纸可见性
-        requireVisible(row);
+        PatternRow row = requireVisible(patternMapper.selectPatternById(patternId));
+        return assembleDetail(row);
+    }
 
+    /**
+     * 写操作（新建、保存、发布、撤回）返回的详情：直接查库，不判断可见性。
+     * <p>
+     * 调用方已经确认当前用户是作者、数据已经写好；新建和保存在事务里调用，读到的是本事务刚写入的数据。
+     * 以后加了缓存，这里也不能读缓存：事务里的数据还没提交，缓存里的又可能是写之前的旧值。
+     */
+    private PatternVO loadDetail(long patternId) {
+        PatternRow row = patternMapper.selectPatternById(patternId);
+        if (row == null) {
+            // 图纸只做软删除，写操作刚确认过它存在
+            throw new IllegalStateException("图纸 " + patternId + " 不存在");
+        }
+        return assembleDetail(row);
+    }
+
+    /** getDetail 和 loadDetail 共用：查 pattern_data、展开色卡、补作者和 favorited，组装成 VO。不判断可见性。 */
+    private PatternVO assembleDetail(PatternRow row) {
         Long id = row.id();
         PatternDataRow patternDataRow = patternMapper.selectPatternDataById(id);
         if (patternDataRow == null) {
@@ -99,7 +122,7 @@ class PatternService {
         if (!usages.isEmpty()) {
             patternMapper.insertColors(pattern.getId(), usages);
         }
-        return getDetail(pattern.getId());
+        return loadDetail(pattern.getId());
     }
 
     private static List<PatternColor> calculateUsage(int[] counts, List<Integer> palette) {
@@ -187,7 +210,7 @@ class PatternService {
             patternMapper.insertColors(patternId, usages);
         }
         // UPDATE 会清空 MyBatis 一级缓存，这里查到的是更新后的数据
-        return getDetail(patternId);
+        return loadDetail(patternId);
     }
 
     /**
@@ -257,7 +280,7 @@ class PatternService {
     private PatternVO transition(long patternId, PatternStatus from, PatternStatus to) {
         PatternRow row = loadForWrite(patternId);
         if (row.status() == to) {
-            return getDetail(patternId);   // 已经是目标状态：幂等，前端重复点击不报错
+            return loadDetail(patternId);   // 已经是目标状态：幂等，前端重复点击不报错
         }
         if (row.status() != from) {
             // 第一期只剩 OFF_SHELF 会走到这里：平台下架只能由平台恢复
@@ -272,14 +295,14 @@ class PatternService {
             // 检查之后、更新之前，状态被别的请求改了、图纸被删了或被保存成了空图纸：重新判断一次
             PatternRow now = loadForWrite(patternId);   // 被删了在这里抛 404
             if (now.status() == to) {
-                return getDetail(patternId);           // 并发的同一操作：仍然幂等
+                return loadDetail(patternId);           // 并发的同一操作：仍然幂等
             }
             if (requireNonEmpty && now.status() == from && now.beadCount() == 0) {
                 throw new BizException(PatternErrorCode.PATTERN_EMPTY);
             }
             throw new BizException(PatternErrorCode.PATTERN_STATUS_INVALID);
         }
-        return getDetail(patternId);
+        return loadDetail(patternId);
     }
 
     /**

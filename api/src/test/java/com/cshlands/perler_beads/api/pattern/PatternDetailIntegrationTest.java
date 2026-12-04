@@ -1,5 +1,10 @@
 package com.cshlands.perler_beads.api.pattern;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -7,16 +12,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
@@ -44,6 +52,10 @@ class PatternDetailIntegrationTest {
     private JdbcTemplate jdbc;
     @Autowired
     private JsonMapper json;
+    @Autowired
+    private SqlSessionTemplate sqlSession;
+    @MockitoSpyBean
+    private PatternMapper patternMapper;
 
     private String authorToken;
     private String otherToken;
@@ -125,6 +137,40 @@ class PatternDetailIntegrationTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("PATTERN_NOT_FOUND"));
     }
+
+    // ---------------------------------------------------------------- 只读一次 pattern 行
+
+    @Test
+    void detailReadsPatternRowOnce() throws Exception {
+        // 可见性判断和组装共用一份数据；GET 不在事务里，查两次就是两次真实的数据库查询
+        setStatus(PatternStatus.PUBLISHED);
+        clearInvocations(patternMapper);
+
+        mvc.perform(anonymous()).andExpect(status().isOk());
+
+        verify(patternMapper, times(1)).selectPatternById(patternId);
+    }
+
+    @Test
+    void visibilityAndContentComeFromTheSameRead() throws Exception {
+        // 读到 pattern 行之后，作者马上撤回了图纸。可见性和内容如果分两次查，第二次读到的是草稿，
+        // 匿名用户会拿到草稿内容（拆分 getDetail 时复现过：200 且 status 为 DRAFT）
+        setStatus(PatternStatus.PUBLISHED);
+        PatternMapper real = sqlSession.getMapper(PatternMapper.class);   // 不经过 spy 的真实 Mapper
+        AtomicInteger reads = new AtomicInteger();
+        doAnswer(invocation -> {
+            PatternRow row = real.selectPatternById(invocation.<Long>getArgument(0));
+            if (reads.incrementAndGet() == 1) {
+                setStatus(PatternStatus.DRAFT);
+            }
+            return row;
+        }).when(patternMapper).selectPatternById(any());
+
+        // 判断时是已发布，返回的也必须是那一刻的已发布内容
+        mvc.perform(anonymous()).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PUBLISHED"));
+    }
+
+    // ---------------------------------------------------------------- 工具方法
 
     private void setStatus(PatternStatus status) {
         jdbc.update("UPDATE pattern SET status = ? WHERE id = ?", status.code(), patternId);
