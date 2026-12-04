@@ -30,6 +30,9 @@ mybatis:
 
 
 perler:
+  cache:
+    # 压测时用 CACHE_ENABLED=false 关掉缓存，对比加缓存前后
+    enabled: ${CACHE_ENABLED:true}
   upload:
     # 上传图片的保存目录，相对路径按启动时的工作目录算；部署时用 UPLOAD_DIR 指定绝对路径
     dir: ${UPLOAD_DIR:uploads}
