@@ -84,6 +84,7 @@ class PatternDeleteIntegrationTest {
             jdbc.update("DELETE FROM pattern_color WHERE pattern_id = ?", id);
             jdbc.update("DELETE FROM pattern_data WHERE pattern_id = ?", id);
             jdbc.update("DELETE FROM pattern WHERE id = ?", id);
+            redis.delete("cache:pattern:" + id);   // GET 写入的元数据缓存
             // 通过接口发布会写入热门榜
             redis.opsForZSet().remove(PatternHotRank.HOT_RANK_KEY, String.valueOf(id));
         }

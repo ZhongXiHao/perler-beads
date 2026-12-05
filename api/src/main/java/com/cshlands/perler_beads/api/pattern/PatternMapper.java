@@ -21,6 +21,14 @@ interface PatternMapper {
     /** 不过滤 deleted，由 Service 判断。SQL 在 XML 里，和 selectRefsByIds 共用列名。 */
     PatternRow selectPatternById(@Param("id") Long id);
 
+    @Select("SELECT id, user_id, title, width, height, bead_size, brand, style, bead_count, color_count, status, " +
+            "publish_time, version, thumbnail_url, create_time, update_time " +
+            "FROM pattern WHERE id = #{id} AND deleted = 0")
+    PatternMetaRow selectPatternMetaById(@Param("id") Long id);
+
+    @Select("SELECT favorites, ref_count FROM pattern WHERE id = #{id} AND deleted = 0")
+    PatternStatRow selectPatternStatById(@Param("id") Long id);
+
     /** 写明列名，顺序和 PatternDataRow 一致：MyBatis 按列的位置（不是列名）传给 record 的构造器。 */
     @Select("SELECT pattern_id, palette, grid, grid_format, create_time, update_time " +
             "FROM pattern_data WHERE pattern_id = #{id}")

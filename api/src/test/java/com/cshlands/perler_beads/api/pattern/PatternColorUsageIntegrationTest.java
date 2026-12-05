@@ -1,5 +1,6 @@
 package com.cshlands.perler_beads.api.pattern;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -46,6 +48,8 @@ class PatternColorUsageIntegrationTest {
     @Autowired
     private JdbcTemplate jdbc;
     @Autowired
+    private StringRedisTemplate redis;
+    @Autowired
     private JsonMapper json;
 
     private String authorToken;
@@ -62,6 +66,7 @@ class PatternColorUsageIntegrationTest {
             jdbc.update("DELETE FROM pattern_color WHERE pattern_id = ?", id);
             jdbc.update("DELETE FROM pattern_data WHERE pattern_id = ?", id);
             jdbc.update("DELETE FROM pattern WHERE id = ?", id);
+            redis.delete("cache:pattern:" + id);   // GET 写入的元数据缓存
         }
         sessions.remove(authorToken);
     }
@@ -115,20 +120,34 @@ class PatternColorUsageIntegrationTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("PATTERN_NOT_FOUND"));
 
-        // 已发布：匿名可见（公开接口，不能是 401）
+        // 已发布：匿名可见（公开接口，不能是 401）。直接改库绕过了发布接口，要像发布一样删掉元数据缓存，
+        // 否则读到的是上一步缓存的草稿
         jdbc.update("UPDATE pattern SET status = ? WHERE id = ?", PatternStatus.PUBLISHED.code(), id);
+        redis.delete("cache:pattern:" + id);
         mvc.perform(get("/patterns/{id}/colors", id))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(2));
 
         // 已删除：作者也 404
         jdbc.update("UPDATE pattern SET deleted = 1 WHERE id = ?", id);
+        redis.delete("cache:pattern:" + id);
         mvc.perform(asAuthor(id)).andExpect(status().isNotFound());
     }
 
     @Test
     void unknownIdIsNotFound() throws Exception {
         mvc.perform(get("/patterns/{id}/colors", Long.MAX_VALUE)).andExpect(status().isNotFound());
+        redis.delete("cache:pattern:" + Long.MAX_VALUE);   // 不存在也会缓存空值标记
+    }
+
+    @Test
+    void nonPositiveIdIsNotFoundWithoutCaching() throws Exception {
+        mvc.perform(get("/patterns/{id}/colors", -5)).andExpect(status().isNotFound());
+        mvc.perform(get("/patterns/{id}/colors", 0)).andExpect(status().isNotFound());
+
+        // 不可能存在的 id 不写空值标记
+        assertThat(redis.hasKey("cache:pattern:-5")).isFalse();
+        assertThat(redis.hasKey("cache:pattern:0")).isFalse();
     }
 
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder asAuthor(long id) {

@@ -26,6 +26,11 @@ final class PatternVisibility {
         return row != null && canView(row.userId(), row.status(), row.deleted(), viewerId);
     }
 
+    static boolean canView(PatternMetaRow row, Long viewerId) {
+        // 无需检查 deleted，因为 PatternMetaRow 只查未删除的图纸
+        return row != null && canView(row.userId(), row.status(), 0, viewerId);
+    }
+
     private static boolean canView(Long authorId, PatternStatus status, int deleted, Long viewerId) {
         if (deleted != 0) {
             return false;

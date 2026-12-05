@@ -1,0 +1,11 @@
+# 只在测试时生效：classpath:/config/application.yaml 叠加在主配置 application.yaml 之上，同名的项覆盖，其余照旧。
+#
+# 每种 @MockitoSpyBean / @MockitoBean 组合都会单独起一个 Spring 上下文，上下文被缓存、跑完整套测试才关。
+# Hikari 默认 minimum-idle = maximum-pool-size = 10，每个上下文闲着也占 10 个连接；十几个上下文就超过
+# MySQL 的 max_connections（151），后面的测试类报 Too many connections、上下文起不来。
+# 闲置时只留 1 个连接，10 秒没用就关掉（Hikari 允许的最小值）；最大值不变，并发测试照样有 10 个连接可用。
+spring:
+  datasource:
+    hikari:
+      minimum-idle: 1
+      idle-timeout: 10000   # 毫秒；Hikari 的 setter 是 long，写 10s 绑定失败，所有上下文都起不来

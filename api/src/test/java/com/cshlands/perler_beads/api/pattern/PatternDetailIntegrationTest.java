@@ -3,6 +3,7 @@ package com.cshlands.perler_beads.api.pattern;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -21,6 +22,7 @@ import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -50,6 +52,8 @@ class PatternDetailIntegrationTest {
     private LoginSessions sessions;
     @Autowired
     private JdbcTemplate jdbc;
+    @Autowired
+    private StringRedisTemplate redis;
     @Autowired
     private JsonMapper json;
     @Autowired
@@ -88,6 +92,7 @@ class PatternDetailIntegrationTest {
             jdbc.update("DELETE FROM pattern_color WHERE pattern_id = ?", id);
             jdbc.update("DELETE FROM pattern_data WHERE pattern_id = ?", id);
             jdbc.update("DELETE FROM pattern WHERE id = ?", id);
+            redis.delete("cache:pattern:" + id);   // GET 写入的元数据缓存
         }
         sessions.remove(authorToken);
         sessions.remove(otherToken);
@@ -126,6 +131,7 @@ class PatternDetailIntegrationTest {
     void deletedIsInvisibleEvenToAuthor() throws Exception {
         setStatus(PatternStatus.PUBLISHED);
         jdbc.update("UPDATE pattern SET deleted = 1 WHERE id = ?", patternId);
+        evictMeta();
 
         mvc.perform(asAuthor()).andExpect(status().isNotFound());
         mvc.perform(anonymous()).andExpect(status().isNotFound());
@@ -136,19 +142,24 @@ class PatternDetailIntegrationTest {
         mvc.perform(get("/patterns/{id}", Long.MAX_VALUE))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("PATTERN_NOT_FOUND"));
+        redis.delete("cache:pattern:" + Long.MAX_VALUE);   // 不存在也会缓存空值标记
     }
 
     // ---------------------------------------------------------------- 只读一次 pattern 行
 
     @Test
     void detailReadsPatternRowOnce() throws Exception {
-        // 可见性判断和组装共用一份数据；GET 不在事务里，查两次就是两次真实的数据库查询
+        // 可见性判断和组装共用一份元数据；缓存没命中时只查一次库，命中后不再查。
+        // 写操作用的 selectPatternById（不过滤 deleted、带计数）详情不再使用
         setStatus(PatternStatus.PUBLISHED);
         clearInvocations(patternMapper);
 
         mvc.perform(anonymous()).andExpect(status().isOk());
+        verify(patternMapper, times(1)).selectPatternMetaById(patternId);
 
-        verify(patternMapper, times(1)).selectPatternById(patternId);
+        mvc.perform(anonymous()).andExpect(status().isOk());
+        verify(patternMapper, times(1)).selectPatternMetaById(patternId);   // 第二次命中缓存，还是 1 次
+        verify(patternMapper, never()).selectPatternById(any());
     }
 
     @Test
@@ -159,12 +170,13 @@ class PatternDetailIntegrationTest {
         PatternMapper real = sqlSession.getMapper(PatternMapper.class);   // 不经过 spy 的真实 Mapper
         AtomicInteger reads = new AtomicInteger();
         doAnswer(invocation -> {
-            PatternRow row = real.selectPatternById(invocation.<Long>getArgument(0));
+            PatternMetaRow row = real.selectPatternMetaById(invocation.<Long>getArgument(0));
             if (reads.incrementAndGet() == 1) {
-                setStatus(PatternStatus.DRAFT);
+                // 只改库、不删缓存：模拟撤回发生在这次读取之后。撤回接口删缓存要等这次重建写完（同一把锁）
+                jdbc.update("UPDATE pattern SET status = ? WHERE id = ?", PatternStatus.DRAFT.code(), patternId);
             }
             return row;
-        }).when(patternMapper).selectPatternById(any());
+        }).when(patternMapper).selectPatternMetaById(any());
 
         // 判断时是已发布，返回的也必须是那一刻的已发布内容
         mvc.perform(anonymous()).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PUBLISHED"));
@@ -172,8 +184,14 @@ class PatternDetailIntegrationTest {
 
     // ---------------------------------------------------------------- 工具方法
 
+    /** 直接改库，绕过了发布、撤回接口，所以要像它们一样删掉元数据缓存。 */
     private void setStatus(PatternStatus status) {
         jdbc.update("UPDATE pattern SET status = ? WHERE id = ?", status.code(), patternId);
+        evictMeta();
+    }
+
+    private void evictMeta() {
+        redis.delete("cache:pattern:" + patternId);
     }
 
     private MockHttpServletRequestBuilder asAuthor() {
