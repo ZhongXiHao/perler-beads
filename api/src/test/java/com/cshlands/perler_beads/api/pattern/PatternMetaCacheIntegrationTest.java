@@ -100,7 +100,7 @@ class PatternMetaCacheIntegrationTest {
             jdbc.update("DELETE FROM pattern_data WHERE pattern_id = ?", id);
             jdbc.update("DELETE FROM pattern WHERE id = ?", id);
             redis.opsForZSet().remove(PatternHotRank.HOT_RANK_KEY, String.valueOf(id));
-            redis.delete(List.of(key(id), key(id + 1)));   // id + 1：createClearsNullMarkerLeftByEarlierRead 预先写的
+            redis.delete(List.of(key(id), key(id + 1), dataKey(id)));   // id + 1：createClearsNullMarkerLeftByEarlierRead 预先写的
         }
         sessions.remove(authorToken);
         sessions.remove(otherToken);
@@ -346,6 +346,10 @@ class PatternMetaCacheIntegrationTest {
 
     private static String key(long id) {
         return "cache:pattern:" + id;
+    }
+
+    private static String dataKey(long id) {
+        return "cache:pattern:data:" + id;
     }
 
     private MockHttpServletRequestBuilder asAuthor() {

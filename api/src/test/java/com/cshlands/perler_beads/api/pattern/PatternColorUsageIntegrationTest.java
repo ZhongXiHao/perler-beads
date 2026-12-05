@@ -66,7 +66,7 @@ class PatternColorUsageIntegrationTest {
             jdbc.update("DELETE FROM pattern_color WHERE pattern_id = ?", id);
             jdbc.update("DELETE FROM pattern_data WHERE pattern_id = ?", id);
             jdbc.update("DELETE FROM pattern WHERE id = ?", id);
-            redis.delete("cache:pattern:" + id);   // GET 写入的元数据缓存
+            redis.delete(List.of("cache:pattern:" + id, "cache:pattern:data:" + id));   // GET 写入的元数据、内容缓存
         }
         sessions.remove(authorToken);
     }

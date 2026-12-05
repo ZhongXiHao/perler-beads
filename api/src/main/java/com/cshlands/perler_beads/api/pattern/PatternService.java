@@ -43,6 +43,12 @@ class PatternService {
     private static final String PATTERN_META_KEY_PREFIX = "cache:pattern:";   // + patternId
     private static final Duration PATTERN_META_TTL = Duration.ofMinutes(30);
     private static final Duration PATTERN_META_TTL_JITTER = Duration.ofMinutes(5);
+
+    /** 内容缓存（palette + grid，二进制，格式见 PatternDataCodec）。和元数据一起删除。 */
+    private static final String PATTERN_DATA_KEY_PREFIX = "cache:pattern:data:";   // + patternId
+    private static final Duration PATTERN_DATA_TTL = Duration.ofMinutes(30);
+    private static final Duration PATTERN_DATA_TTL_JITTER = Duration.ofMinutes(5);
+
     /**
      * 用单独的 JsonMapper，不用注入的那个：缓存格式不该跟着接口的 JSON 配置（命名策略、日期格式）变，
      * 否则改一次接口配置，已有的缓存全部解码失败。
@@ -53,10 +59,13 @@ class PatternService {
      * 图纸详情（GET /patterns/{id}）：看不到的图纸 404。
      * <p>
      * 只查一次 pattern 行，可见性判断和组装用同一份数据。分开查两次的话，两次之间图纸被撤回，
-     * 判断时还是已发布、返回的却是草稿内容（复现过）；也多一次查询。元数据先读缓存（{@link #readMetaCache}）。
+     * 判断时还是已发布、返回的却是草稿内容（复现过）；也多一次查询。
+     * <p>
+     * 元数据和内容都先读缓存。内容在可见性判断之后才读：不存在的 id 被元数据的空值标记挡住，看不到的图纸也不碰 BLOB。
      */
     PatternVO getDetail(Long patternId) {
-        return assembleDetail(requireVisible(readMetaCache(patternId)));
+        PatternMetaRow meta = requireVisible(readMetaCache(patternId));
+        return assembleDetail(meta, readDataCache(meta.id()));
     }
 
     /**
@@ -78,6 +87,41 @@ class PatternService {
     }
 
     /**
+     * 读内容缓存（palette + grid），没命中查库并写回。调用方已经确认图纸存在、可见，所以没有空值：
+     * 查不到 pattern_data 时 loader 抛异常（不缓存），不返回 null。只给读接口用，写操作用 {@link #loadPatternData}。
+     */
+    private PatternData readDataCache(long patternId) {
+        return cacheClient.get(
+                PATTERN_DATA_KEY_PREFIX + patternId,
+                PATTERN_DATA_TTL, PATTERN_DATA_TTL_JITTER,
+                PatternDataCodec.INSTANCE,
+                () -> loadPatternData(patternId)
+        );
+    }
+
+    /**
+     * 查 pattern_data 并解析 palette 的 JSON。缓存的 loader 和写操作的响应共用：palette 只在查库时解析一次，
+     * 缓存里存的是解析好的色号 id。
+     * <p>
+     * pattern 和 pattern_data 在同一个事务里写入，查不到说明数据本身坏了（不是客户端的错），抛 IllegalStateException；
+     * 不能返回 null，否则缓存会把它当成「不存在」写进空值标记。
+     */
+    private PatternData loadPatternData(long patternId) {
+        PatternDataRow row = patternMapper.selectPatternDataById(patternId);
+        if (row == null) {
+            throw new IllegalStateException("图纸 " + patternId + " 缺少 pattern_data");
+        }
+        List<Integer> palette;
+        try {
+            // "[142, 190]" -> [142, 190]，按 JSON 里的顺序
+            palette = jsonMapper.readValue(row.palette(), PALETTE_TYPE);
+        } catch (JacksonException e) {
+            throw new IllegalStateException("图纸 " + patternId + " 的调色板 JSON 解析失败，palette=" + row.palette(), e);
+        }
+        return new PatternData(row.gridFormat(), palette, row.grid());
+    }
+
+    /**
      * 写操作（新建、保存、发布、撤回）返回的详情：直接查库，不判断可见性。
      * <p>
      * 调用方已经确认当前用户是作者、数据已经写好；新建和保存在事务里调用，读到的是本事务刚写入的数据。
@@ -89,41 +133,31 @@ class PatternService {
             // 图纸只做软删除，写操作刚确认过它存在
             throw new IllegalStateException("图纸 " + patternId + " 不存在");
         }
-        return assembleDetail(meta);
+        return assembleDetail(meta, loadPatternData(patternId));
     }
 
-    /** getDetail 和 loadDetail 共用：查 pattern_data、展开色卡、补作者和 favorited，组装成 VO。不判断可见性。 */
-    private PatternVO assembleDetail(PatternMetaRow meta) {
+    /**
+     * getDetail 和 loadDetail 共用：展开色卡、查计数、补作者和 favorited，组装成 VO。不判断可见性。
+     * 元数据和内容由调用方传入：读接口来自缓存，写操作来自数据库。
+     */
+    private PatternVO assembleDetail(PatternMetaRow meta, PatternData data) {
         Long id = meta.id();
-        PatternDataRow patternDataRow = patternMapper.selectPatternDataById(id);
-        if (patternDataRow == null) {
-            // pattern 和 pattern_data 在同一个事务里写入，查不到说明数据本身坏了，不是客户端的错
-            throw new IllegalStateException("图纸 " + id + " 缺少 pattern_data");
-        }
         PatternStatRow stat = patternMapper.selectPatternStatById(id);
         if (stat == null) {
             // 元数据来自缓存时，图纸可能已经被删除了（缓存还没删，或者读缓存之后才删）
             throw new BizException(PatternErrorCode.PATTERN_NOT_FOUND);
         }
-        List<ColorVO> colors = getColors(patternDataRow.palette(), id);
+        List<ColorVO> colors = getColors(data.palette(), id);
 
         UserVO author = requireAuthors(List.of(meta.userId())).get(meta.userId());
-        return PatternVO.fromPattern(meta, patternDataRow, colors, author, stat.favorites(), stat.refCount(), isFavorited(currentUserId(), id));
+        return PatternVO.fromPattern(meta, data, colors, author, stat.favorites(), stat.refCount(), isFavorited(currentUserId(), id));
     }
 
-    private List<ColorVO> getColors(String palette, Long id) {
-        // 将 JSON 字符串解析成 List<Integer>，比如 "[142, 190]" -> List.of(142, 190)
-        List<Integer> paletteList;
-        try {
-            paletteList = jsonMapper.readValue(palette, PALETTE_TYPE);
-        } catch (JacksonException e) {
-            throw new IllegalStateException("图纸 " + id + " 的调色板 JSON 解析失败，palette=" + palette, e);
-        }
-
+    private List<ColorVO> getColors(List<Integer> paletteList, Long id) {
         // getColorsByIds 按传入的顺序返回、跳过查不到的 id：数量和 palette 长度一致，才说明每个 id 都查到了
         List<ColorVO> colors = colorService.getColorsByIds(paletteList);
         if (colors.size() != paletteList.size()) {
-            throw new IllegalStateException("图纸 " + id + " 的调色板中有不存在的色号，palette=" + palette
+            throw new IllegalStateException("图纸 " + id + " 的调色板中有不存在的色号，palette=" + paletteList
                     + "，查到的色号=" + colors.stream().map(ColorVO::id).toList());
         }
         // 已经是 palette 原顺序：前端用 palette[v - 1] 取格子颜色
@@ -168,7 +202,7 @@ class PatternService {
             patternMapper.insertColors(pattern.getId(), usages);
         }
         // id 是自增的、可以猜到：提交前有人请求过这个 id 的话，缓存里是空值标记，不删的话新图纸 2 分钟内都是 404
-        evictMetaAfterCommit(pattern.getId());
+        evictCacheAfterCommit(pattern.getId());
         return loadDetail(pattern.getId());
     }
 
@@ -257,7 +291,7 @@ class PatternService {
             patternMapper.insertColors(patternId, usages);
         }
         // UPDATE 会清空 MyBatis 一级缓存，这里查到的是更新后的数据
-        evictMetaAfterCommit(patternId);
+        evictCacheAfterCommit(patternId);
         return loadDetail(patternId);
     }
 
@@ -330,7 +364,7 @@ class PatternService {
         applyTransition(patternId, from, to);
         // 改完状态再删缓存（先删的话，删除和 UPDATE 之间的读请求会把旧状态写回去）。没有事务，不能用 AfterCommit。
         // 幂等分支也删：状态可能是别的请求刚改的，它的删除如果失败了，缓存里还是旧状态，这里顺手修正
-        evictMeta(patternId);
+        evictCache(patternId);
         return loadDetail(patternId);
     }
 
@@ -376,17 +410,23 @@ class PatternService {
         patternMapper.softDelete(patternId, row.userId());
         // 没有事务，不能用 AfterCommit（会抛 IllegalStateException），UPDATE 已经提交，直接移除；失败只记日志
         patternHotRank.deletePatternScore(patternId);
-        evictMeta(patternId);   // 同样没有事务，直接删
+        evictCache(patternId);   // 同样没有事务，直接删
     }
 
-    /** 事务提交后删除元数据缓存，回滚时不删。只能在事务里调用（新建、保存）。 */
-    private void evictMetaAfterCommit(long patternId) {
-        AfterCommit.run("删除图纸 " + patternId + " 的元数据缓存", () -> evictMeta(patternId));
+    /** 事务提交后删除图纸的缓存，回滚时不删。只能在事务里调用（新建、保存）。 */
+    private void evictCacheAfterCommit(long patternId) {
+        AfterCommit.run("删除图纸 " + patternId + " 的缓存", () -> evictCache(patternId));
     }
 
-    /** 删除元数据缓存。没有事务的写操作（发布、撤回、删除）在 UPDATE 之后直接调用；失败只记日志，不抛异常。 */
-    private void evictMeta(long patternId) {
-        cacheClient.evict(PATTERN_META_KEY_PREFIX + patternId);
+    /**
+     * 删除图纸的元数据缓存和内容缓存（计数缓存不删，靠短 TTL 刷新）。没有事务的写操作（发布、撤回、删除）在 UPDATE 之后
+     * 直接调用；失败只记日志，不抛异常。
+     * <p>
+     * 发布、撤回、删除不改内容，也一起删内容缓存：只删元数据的话，要记住哪些操作改了什么，以后加一个写操作就容易漏；
+     * 多一次内容重建的代价很小。
+     */
+    private void evictCache(long patternId) {
+        cacheClient.evict(PATTERN_META_KEY_PREFIX + patternId, PATTERN_DATA_KEY_PREFIX + patternId);
     }
 
     /**
