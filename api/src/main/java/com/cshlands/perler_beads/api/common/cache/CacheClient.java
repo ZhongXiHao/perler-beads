@@ -1,5 +1,6 @@
 package com.cshlands.perler_beads.api.common.cache;
 
+import lombok.Getter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -51,7 +52,11 @@ public class CacheClient {
     }
 
     private final RedisTemplate<String, byte[]> redis;
-    /** perler.cache.enabled：第 9 天压测时关掉，用同一份代码对比加缓存前后。 */
+    /**
+     * perler.cache.enabled：第 9 天压测时关掉，用同一份代码对比加缓存前后。
+     * isEnabled() 给不走 get 的缓存用（图纸计数的 Hash），开关只在这里定义一处。
+     */
+    @Getter
     private final boolean enabled;
 
     public CacheClient(RedisTemplate<String, byte[]> redis, @Value("${perler.cache.enabled:true}") boolean enabled) {

@@ -92,7 +92,7 @@ class PatternDetailIntegrationTest {
             jdbc.update("DELETE FROM pattern_color WHERE pattern_id = ?", id);
             jdbc.update("DELETE FROM pattern_data WHERE pattern_id = ?", id);
             jdbc.update("DELETE FROM pattern WHERE id = ?", id);
-            redis.delete(List.of("cache:pattern:" + id, "cache:pattern:data:" + id));   // GET 写入的元数据、内容缓存
+            redis.delete(List.of("cache:pattern:" + id, "cache:pattern:data:" + id, "cache:pattern:stat:" + id));   // GET 写入的缓存
         }
         sessions.remove(authorToken);
         sessions.remove(otherToken);

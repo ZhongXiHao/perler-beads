@@ -13,6 +13,10 @@ import com.cshlands.perler_beads.api.user.UserVO;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
+import org.springframework.data.redis.core.RedisOperations;
+import org.springframework.data.redis.core.SessionCallback;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.JacksonException;
@@ -21,6 +25,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
 
 @Service
@@ -35,6 +40,7 @@ class PatternService {
     private final FavoriteMapper favoriteMapper;
     private final PatternHotRank patternHotRank;
     private final CacheClient cacheClient;
+    private final StringRedisTemplate redis;
 
     private static final TypeReference<List<Integer>> PALETTE_TYPE = new TypeReference<>() {
     };
@@ -49,6 +55,13 @@ class PatternService {
     private static final Duration PATTERN_DATA_TTL = Duration.ofMinutes(30);
     private static final Duration PATTERN_DATA_TTL_JITTER = Duration.ofMinutes(5);
 
+    /** 计数缓存（收藏数、引用数），约定见 docs/overview/后端规范/缓存.md。 */
+    private static final String PATTERN_STAT_KEY_PREFIX = "cache:pattern:stat:";   // + patternId
+    private static final Duration PATTERN_STAT_TTL = Duration.ofSeconds(30);
+    private static final Duration PATTERN_STAT_TTL_JITTER = Duration.ofSeconds(30);
+    private static final String STAT_FAVORITES = "favorites";
+    private static final String STAT_REF_COUNT = "refCount";
+
     /**
      * 用单独的 JsonMapper，不用注入的那个：缓存格式不该跟着接口的 JSON 配置（命名策略、日期格式）变，
      * 否则改一次接口配置，已有的缓存全部解码失败。
@@ -61,11 +74,23 @@ class PatternService {
      * 只查一次 pattern 行，可见性判断和组装用同一份数据。分开查两次的话，两次之间图纸被撤回，
      * 判断时还是已发布、返回的却是草稿内容（复现过）；也多一次查询。
      * <p>
-     * 元数据和内容都先读缓存。内容在可见性判断之后才读：不存在的 id 被元数据的空值标记挡住，看不到的图纸也不碰 BLOB。
+     * 元数据、内容、计数都先读缓存。内容和计数在可见性判断之后才读：不存在的 id 被元数据的空值标记挡住，
+     * 看不到的图纸也不碰 BLOB 和计数（否则随机 id 能绕过空值缓存直接查库）。
      */
     PatternVO getDetail(Long patternId) {
         PatternMetaRow meta = requireVisible(readMetaCache(patternId));
-        return assembleDetail(meta, readDataCache(meta.id()));
+        return assembleDetail(meta, readDataCache(meta.id()), requireStat(readStatCache(meta.id())));
+    }
+
+    /**
+     * 计数查不到说明图纸已经被删除：读接口里元数据来自缓存（删除后缓存还没删，或读缓存之后才删）；
+     * 发布、撤回没有事务，查元数据和查计数之间也可能被删。按 404 处理，不能把 null 交给 assembleDetail。
+     */
+    private static PatternStatRow requireStat(PatternStatRow stat) {
+        if (stat == null) {
+            throw new BizException(PatternErrorCode.PATTERN_NOT_FOUND);
+        }
+        return stat;
     }
 
     /**
@@ -133,24 +158,93 @@ class PatternService {
             // 图纸只做软删除，写操作刚确认过它存在
             throw new IllegalStateException("图纸 " + patternId + " 不存在");
         }
-        return assembleDetail(meta, loadPatternData(patternId));
+        return assembleDetail(meta, loadPatternData(patternId), requireStat(patternMapper.selectPatternStatById(patternId)));
     }
 
     /**
-     * getDetail 和 loadDetail 共用：展开色卡、查计数、补作者和 favorited，组装成 VO。不判断可见性。
-     * 元数据和内容由调用方传入：读接口来自缓存，写操作来自数据库。
+     * getDetail 和 loadDetail 共用：展开色卡、补作者和 favorited，组装成 VO。不判断可见性。
+     * 元数据、内容、计数由调用方传入：读接口来自缓存，写操作来自数据库（响应里的计数是实时的）。
      */
-    private PatternVO assembleDetail(PatternMetaRow meta, PatternData data) {
+    private PatternVO assembleDetail(PatternMetaRow meta, PatternData data, PatternStatRow stat) {
         Long id = meta.id();
-        PatternStatRow stat = patternMapper.selectPatternStatById(id);
-        if (stat == null) {
-            // 元数据来自缓存时，图纸可能已经被删除了（缓存还没删，或者读缓存之后才删）
-            throw new BizException(PatternErrorCode.PATTERN_NOT_FOUND);
-        }
         List<ColorVO> colors = getColors(data.palette(), id);
-
         UserVO author = requireAuthors(List.of(meta.userId())).get(meta.userId());
         return PatternVO.fromPattern(meta, data, colors, author, stat.favorites(), stat.refCount(), isFavorited(currentUserId(), id));
+    }
+
+    /**
+     * 读计数缓存（Hash，字段 favorites、refCount），没命中查库并写回。只给 getDetail 用，写操作的响应直接查库。
+     * <p>
+     * 和元数据、内容不同：不加锁（重建只是按主键查两列，并发多查几次也便宜）；写操作、收藏、引用都不删它，
+     * 靠 30 秒 + 0~30 秒的 TTL 刷新，所以详情里的计数最多晚 1 分钟。不走 CacheClient（它存字节串，没有 Hash），
+     * 但开关和出错降级照它的规则：开关关闭时直接查库；Redis 出错时查库、记 warn，不让接口 500。
+     *
+     * @return 图纸已删除（查不到计数）时为 null，不缓存
+     */
+    private PatternStatRow readStatCache(long patternId) {
+        if (!cacheClient.isEnabled()) {
+            return patternMapper.selectPatternStatById(patternId);
+        }
+        String key = PATTERN_STAT_KEY_PREFIX + patternId;
+        Map<Object, Object> hash;
+        try {
+            hash = redis.opsForHash().entries(key);
+        } catch (RuntimeException e) {
+            // 读不了多半也写不了：直接查库，不再写回
+            log.warn("读计数缓存失败，直接查库、不写缓存，key={}", key, e);
+            return patternMapper.selectPatternStatById(patternId);
+        }
+        PatternStatRow cached = parseStat(key, hash);
+        if (cached != null) {
+            return cached;
+        }
+        PatternStatRow stat = patternMapper.selectPatternStatById(patternId);
+        if (stat != null) {
+            writeStatCache(key, stat);
+        }
+        return stat;
+    }
+
+    /** 命中时返回计数；没命中（key 不存在）或数据有误时返回 null，有误的会在写回时被 HSET 覆盖。 */
+    private static PatternStatRow parseStat(String key, Map<Object, Object> hash) {
+        if (hash.isEmpty()) {
+            return null;   // key 不存在时 HGETALL 返回空（Redis 不保留空 Hash）：正常的没命中，不记日志
+        }
+        try {
+            return new PatternStatRow(
+                    Integer.parseInt((String) hash.get(STAT_FAVORITES)),
+                    Integer.parseInt((String) hash.get(STAT_REF_COUNT)));
+        } catch (NumberFormatException e) {
+            // 缺字段（parseInt(null)）或不是数字
+            log.warn("计数缓存数据有误，当作没命中，key={}，内容={}", key, hash);
+            return null;
+        }
+    }
+
+    /**
+     * HSET 和 EXPIRE 放在一个 MULTI/EXEC 里：分两次的话，中间失败会留下一个永不过期、再也不会刷新的计数。
+     * 包在 SessionCallback 里，几条命令才会用同一个连接（否则 MULTI、HSET、EXEC 可能落在不同连接上）。
+     * 写入失败只记 warn。
+     */
+    private void writeStatCache(String key, PatternStatRow stat) {
+        Map<String, String> fields = Map.of(
+                STAT_FAVORITES, String.valueOf(stat.favorites()),
+                STAT_REF_COUNT, String.valueOf(stat.refCount()));
+        Duration ttl = PATTERN_STAT_TTL.plusMillis(ThreadLocalRandom.current().nextLong(PATTERN_STAT_TTL_JITTER.toMillis() + 1));
+        try {
+            redis.execute(new SessionCallback<List<Object>>() {
+                @Override
+                @SuppressWarnings({"unchecked", "rawtypes"})
+                public List<Object> execute(RedisOperations ops) throws DataAccessException {
+                    ops.multi();
+                    ops.opsForHash().putAll(key, fields);
+                    ops.expire(key, ttl);
+                    return ops.exec();
+                }
+            });
+        } catch (RuntimeException e) {
+            log.warn("写计数缓存失败，key={}", key, e);
+        }
     }
 
     private List<ColorVO> getColors(List<Integer> paletteList, Long id) {

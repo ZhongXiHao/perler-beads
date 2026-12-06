@@ -102,7 +102,7 @@ class PatternDataCacheIntegrationTest {
             jdbc.update("DELETE FROM pattern_data WHERE pattern_id = ?", id);
             jdbc.update("DELETE FROM pattern WHERE id = ?", id);
             redis.opsForZSet().remove(PatternHotRank.HOT_RANK_KEY, String.valueOf(id));
-            redis.delete(List.of("cache:pattern:" + id, dataKey(id)));
+            redis.delete(List.of("cache:pattern:" + id, dataKey(id), "cache:pattern:stat:" + id));
         }
         sessions.remove(authorToken);
     }

@@ -100,7 +100,7 @@ class PatternMetaCacheIntegrationTest {
             jdbc.update("DELETE FROM pattern_data WHERE pattern_id = ?", id);
             jdbc.update("DELETE FROM pattern WHERE id = ?", id);
             redis.opsForZSet().remove(PatternHotRank.HOT_RANK_KEY, String.valueOf(id));
-            redis.delete(List.of(key(id), key(id + 1), dataKey(id)));   // id + 1：createClearsNullMarkerLeftByEarlierRead 预先写的
+            redis.delete(List.of(key(id), key(id + 1), dataKey(id), "cache:pattern:stat:" + id));   // id + 1：createClearsNullMarkerLeftByEarlierRead 预先写的
         }
         sessions.remove(authorToken);
         sessions.remove(otherToken);
@@ -126,15 +126,16 @@ class PatternMetaCacheIntegrationTest {
     @Test
     void countsAreNotCachedWithMeta() throws Exception {
         publish().andExpect(status().isOk());
-        mvc.perform(anonymous()).andExpect(jsonPath("$.favorites").value(0));   // 元数据进了缓存
+        mvc.perform(anonymous()).andExpect(jsonPath("$.favorites").value(0));   // 元数据、计数进了缓存
 
         mvc.perform(put("/patterns/{id}/favorite", patternId).header(HttpHeaders.AUTHORIZATION, "Bearer " + otherToken))
                 .andExpect(status().isOk());
 
-        // 收藏不删元数据缓存，计数也要是新的（计数缓存接入前每次查库）
+        // 收藏不删元数据缓存，元数据里也没有计数；计数在自己的短缓存里，删掉之后读到的是新的
         assertThat(redis.hasKey(key())).isTrue();
-        mvc.perform(anonymous()).andExpect(jsonPath("$.favorites").value(1));
         assertThat(redis.opsForValue().get(key())).doesNotContain("favorites");
+        redis.delete("cache:pattern:stat:" + patternId);
+        mvc.perform(anonymous()).andExpect(jsonPath("$.favorites").value(1));
     }
 
     @Test

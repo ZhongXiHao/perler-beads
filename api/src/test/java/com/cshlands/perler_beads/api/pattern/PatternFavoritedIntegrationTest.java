@@ -73,7 +73,7 @@ class PatternFavoritedIntegrationTest {
             jdbc.update("DELETE FROM pattern_data WHERE pattern_id = ?", id);
             redis.opsForZSet().remove(PatternHotRank.HOT_RANK_KEY, String.valueOf(id));
             jdbc.update("DELETE FROM pattern WHERE id = ?", id);
-            redis.delete(List.of("cache:pattern:" + id, "cache:pattern:data:" + id));   // GET 写入的元数据、内容缓存
+            redis.delete(List.of("cache:pattern:" + id, "cache:pattern:data:" + id, "cache:pattern:stat:" + id));   // GET 写入的缓存
         }
         tokens.forEach(sessions::remove);
     }
