@@ -17,9 +17,11 @@ class UserController {
     private static final String PHONE_REGEX = "^1[3-9]\\d{9}$";
 
     private final UserService userService;
+    private final FollowService followService;
 
-    UserController(UserService userService) {
+    UserController(UserService userService, FollowService followService) {
         this.userService = userService;
+        this.followService = followService;
     }
 
     /** 发送登录验证码。 */
@@ -55,6 +57,11 @@ class UserController {
     @GetMapping("/users/{id}")
     UserInfoVO getInfo(@PathVariable("id") Long userId) {
         return userService.getInfo(userId);
+    }
+
+    @PutMapping("/users/{id}/follow")
+    FansVO follow(@PathVariable("id") Long followeeId) {
+        return followService.follow(followeeId);
     }
 
     record SendCodeRequest(@NotBlank @Pattern(regexp = PHONE_REGEX, message = "手机号格式不正确") String phone) {

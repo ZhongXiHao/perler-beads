@@ -25,4 +25,16 @@ interface UserMapper {
     @Select("SELECT u.id, u.nick_name AS nickName, u.icon, i.introduce, i.fans AS fanCount, i.followee AS followeeCount, i.user_id AS infoUserId " +
             "FROM user u LEFT JOIN user_info i ON u.id = i.user_id WHERE u.id = #{userId}")
     UserInfoRow selectInfoById(@Param("userId") Long userId);
+
+    @Select("SELECT EXISTS(SELECT 1 FROM user WHERE id = #{userId})")
+    boolean existsById(@Param("userId") Long userId);
+
+    @Update("UPDATE user_info SET followee = followee + 1 WHERE user_id = #{userId}")
+    int incrementFolloweeCount(@Param("userId") Long userId);
+
+    @Update("UPDATE user_info SET fans = fans + 1 WHERE user_id = #{userId}")
+    int incrementFanCount(@Param("userId") Long userId);
+
+    @Select("SELECT fans FROM user_info WHERE user_id = #{userId}")
+    int countFans(@Param("userId") Long userId);
 }
