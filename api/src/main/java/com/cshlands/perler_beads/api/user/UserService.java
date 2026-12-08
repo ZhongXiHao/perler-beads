@@ -2,6 +2,7 @@ package com.cshlands.perler_beads.api.user;
 
 import com.cshlands.perler_beads.api.common.auth.LoginSessions;
 import com.cshlands.perler_beads.api.common.auth.LoginUser;
+import com.cshlands.perler_beads.api.common.auth.UserHolder;
 import com.cshlands.perler_beads.api.common.exception.BizException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,6 +17,7 @@ import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 @Service
@@ -33,12 +35,35 @@ public class UserService {
     private final StringRedisTemplate redis;
     private final LoginSessions sessions;
     private final TransactionTemplate tx;
+    private final FollowMapper followMapper;
 
-    UserService(UserMapper userMapper, StringRedisTemplate redis, LoginSessions sessions, TransactionTemplate tx) {
+    UserService(UserMapper userMapper, StringRedisTemplate redis, LoginSessions sessions, TransactionTemplate tx, FollowMapper followMapper) {
         this.userMapper = userMapper;
         this.redis = redis;
         this.sessions = sessions;
         this.tx = tx;
+        this.followMapper = followMapper;
+    }
+
+    /** 获取用户公开信息（昵称、头像、简介、粉丝数、关注数），并标记当前登录用户是否已关注。 */
+    UserInfoVO getInfo(Long userId) {
+        UserInfoRow info = userMapper.selectInfoById(userId);
+        if (info == null) {
+            throw new BizException(UserErrorCode.USER_NOT_FOUND);
+        }
+
+        // user_info 不存在，可能是数据出了问题或者在插入 user 时没插入 user_info。
+        if (info.infoUserId() == null) {
+            throw new IllegalStateException("用户 " + userId + " 的 user_info 不存在。");
+        }
+
+        boolean followed = false;
+        LoginUser viewer = UserHolder.get();
+        // 匿名或者自己访问时，followed 永远 false
+        if (viewer != null && !Objects.equals(viewer.id(), userId)) {
+            followed = followMapper.isFollowed(viewer.id(), userId);
+        }
+        return UserInfoVO.fromRow(info, followed);
     }
 
     /**

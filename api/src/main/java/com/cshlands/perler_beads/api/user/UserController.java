@@ -12,7 +12,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@RequestMapping("/user")
 class UserController {
 
     private static final String PHONE_REGEX = "^1[3-9]\\d{9}$";
@@ -25,7 +24,7 @@ class UserController {
 
     /** 发送登录验证码。 */
     @PublicApi
-    @PostMapping("/code")
+    @PostMapping("/user/code")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void sendCode(@Valid @RequestBody SendCodeRequest request) {
         userService.sendCode(request.phone());
@@ -33,22 +32,29 @@ class UserController {
 
     /** 验证码登录，未注册的手机号自动注册。 */
     @PublicApi
-    @PostMapping("/login")
+    @PostMapping("/user/login")
     LoginResponse login(@Valid @RequestBody LoginRequest request) {
         return new LoginResponse(userService.login(request.phone(), request.code()));
     }
 
     /** 当前登录用户。 */
-    @GetMapping("/me")
+    @GetMapping("/user/me")
     LoginUser me() {
         return UserHolder.require();
     }
 
     /** 退出登录，删除 token 对应的登录态。 */
-    @PostMapping("/logout")
+    @PostMapping("/user/logout")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void logout(HttpServletRequest request) {
         userService.logout(BearerToken.resolve(request));
+    }
+
+    /** 获取指定用户的公开信息（昵称、头像、简介、粉丝数、关注数），并标记当前登录用户是否已关注。 */
+    @PublicApi
+    @GetMapping("/users/{id}")
+    UserInfoVO getInfo(@PathVariable("id") Long userId) {
+        return userService.getInfo(userId);
     }
 
     record SendCodeRequest(@NotBlank @Pattern(regexp = PHONE_REGEX, message = "手机号格式不正确") String phone) {

@@ -21,4 +21,8 @@ interface UserMapper {
     int insertInfo(long userId);
 
     List<User> selectByIds(@Param("userIds") List<Long> userIds);
+
+    @Select("SELECT u.id, u.nick_name AS nickName, u.icon, i.introduce, i.fans AS fanCount, i.followee AS followeeCount, i.user_id AS infoUserId " +
+            "FROM user u LEFT JOIN user_info i ON u.id = i.user_id WHERE u.id = #{userId}")
+    UserInfoRow selectInfoById(@Param("userId") Long userId);
 }
