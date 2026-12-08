@@ -35,6 +35,13 @@ interface UserMapper {
     @Update("UPDATE user_info SET fans = fans + 1 WHERE user_id = #{userId}")
     int incrementFanCount(@Param("userId") Long userId);
 
+    /** 减 1 带 followee > 0：UNSIGNED 列减成负数会报错。 */
+    @Update("UPDATE user_info SET followee = followee - 1 WHERE user_id = #{userId} AND followee > 0")
+    int decrementFolloweeCount(@Param("userId") Long userId);
+
+    @Update("UPDATE user_info SET fans = fans - 1 WHERE user_id = #{userId} AND fans > 0")
+    int decrementFanCount(@Param("userId") Long userId);
+
     @Select("SELECT fans FROM user_info WHERE user_id = #{userId}")
-    int countFans(@Param("userId") Long userId);
+    Integer countFans(@Param("userId") Long userId);
 }

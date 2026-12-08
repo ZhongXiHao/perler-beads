@@ -64,6 +64,12 @@ class UserController {
         return followService.follow(followeeId);
     }
 
+    /** 取关，幂等：没关注过也返回 200。 */
+    @DeleteMapping("/users/{id}/follow")
+    FansVO unfollow(@PathVariable("id") Long followeeId) {
+        return followService.unfollow(followeeId);
+    }
+
     record SendCodeRequest(@NotBlank @Pattern(regexp = PHONE_REGEX, message = "手机号格式不正确") String phone) {
     }
 

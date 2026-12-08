@@ -4,6 +4,8 @@ import com.cshlands.perler_beads.api.common.auth.UserHolder;
 import com.cshlands.perler_beads.api.common.exception.BizException;
 import com.cshlands.perler_beads.api.common.transaction.AfterCommit;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -11,6 +13,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 class FollowService {
+    private static final Logger log = LoggerFactory.getLogger(FollowService.class);
+
     private final FollowMapper followMapper;
     private final UserMapper userMapper;
     private final StringRedisTemplate redis;
@@ -26,19 +30,12 @@ class FollowService {
      */
     @Transactional
     FansVO follow(Long followeeId) {
-        // 先判断是不是自己：不用查库
-        long viewerId = UserHolder.require().id();
-        if (followeeId.equals(viewerId)) {
-            throw new BizException(UserErrorCode.USER_FOLLOW_SELF);
-        }
-        if (!userMapper.existsById(followeeId)) {
-            throw new BizException(UserErrorCode.USER_NOT_FOUND);
-        }
+        long viewerId = requireFollowTarget(followeeId);
 
         int inserted = followMapper.insert(viewerId, followeeId);
         if (inserted == 0) {
             // 已关注，幂等返回被关注用户的粉丝数。无需删除缓存，因为关注数没有变化。
-            return new FansVO(true, userMapper.countFans(followeeId));
+            return new FansVO(true, fanCount(followeeId));
         }
 
         // 两条计数按 user_id 从小到大更新，防止死锁。两人互相关注时，统一先锁 id 小的行。
@@ -52,7 +49,68 @@ class FollowService {
 
         // 删除自己的关注列表缓存
         deleteCache(viewerId);
-        return new FansVO(true, userMapper.countFans(followeeId));
+        return new FansVO(true, fanCount(followeeId));
+    }
+
+    /**
+     * 取关用户，幂等：本来就没关注也返回成功。
+     * <p>
+     * 以 DELETE 的影响行数决定要不要减计数，两个相同的请求并发时只有一个影响 1 行。
+     * 减计数带 {@code > 0}（UNSIGNED 不能减成负数），影响 0 行说明计数已经漂移，只记日志：
+     * 关注关系已经删掉了，不能因为冗余计数不对就让取关失败。
+     *
+     * @param followeeId 被取关用户的ID
+     * @return 是否关注（固定 false）和对方最新的粉丝数
+     */
+    @Transactional
+    FansVO unfollow(Long followeeId) {
+        long viewerId = requireFollowTarget(followeeId);
+
+        int deleted = followMapper.delete(viewerId, followeeId);
+        if (deleted == 0) {
+            // 本来就没关注，计数和缓存都不用动
+            return new FansVO(false, fanCount(followeeId));
+        }
+
+        // 和关注一样按 user_id 从小到大更新，关注和取关交叉并发时也不会死锁
+        if (viewerId < followeeId) {
+            warnIfDrifted(userMapper.decrementFolloweeCount(viewerId), "followee", viewerId);
+            warnIfDrifted(userMapper.decrementFanCount(followeeId), "fans", followeeId);
+        } else {
+            warnIfDrifted(userMapper.decrementFanCount(followeeId), "fans", followeeId);
+            warnIfDrifted(userMapper.decrementFolloweeCount(viewerId), "followee", viewerId);
+        }
+
+        deleteCache(viewerId);
+        return new FansVO(false, fanCount(followeeId));
+    }
+
+    /** 关注、取关共用的检查，返回当前用户 id。先判断是不是自己（不用查库），再判断对方是否存在。 */
+    private long requireFollowTarget(Long followeeId) {
+        long viewerId = UserHolder.require().id();
+        if (followeeId.equals(viewerId)) {
+            throw new BizException(UserErrorCode.USER_FOLLOW_SELF);
+        }
+        if (!userMapper.existsById(followeeId)) {
+            throw new BizException(UserErrorCode.USER_NOT_FOUND);
+        }
+        return viewerId;
+    }
+
+    /** 对方最新的粉丝数。每个用户注册时都建了 user_info，查不到说明数据坏了。 */
+    private int fanCount(Long userId) {
+        Integer fans = userMapper.countFans(userId);
+        if (fans == null) {
+            throw new IllegalStateException("用户 " + userId + " 的 user_info 不存在");
+        }
+        return fans;
+    }
+
+    /** 计数减 1 影响 0 行：计数已经是 0（和关注关系对不上），或者 user_info 缺行。只记日志，不回滚取关。 */
+    private static void warnIfDrifted(int rows, String column, long userId) {
+        if (rows != 1) {
+            log.warn("取关时 user_info.{} 没有减 1，计数可能已漂移：userId={}，影响行数={}", column, userId, rows);
+        }
     }
 
     /** 判断影响行数是否为 1，不是则抛异常。用于更新计数的 UPDATE 语句，确保只更新了一行。*/

@@ -1,6 +1,7 @@
 package com.cshlands.perler_beads.api.user;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -31,7 +32,7 @@ import com.cshlands.perler_beads.api.common.auth.LoginSessions;
 import com.cshlands.perler_beads.api.common.auth.LoginUser;
 
 /**
- * PUT /users/{id}/follow。
+ * PUT /users/{id}/follow（关注）和 DELETE /users/{id}/follow（取关）。
  * <p>
  * 用种子用户 3、4：种子数据里 3 和 4 之间没有关注关系。每个用例前记下两人的计数，
  * 用例后删掉 3、4 之间的关注行、把计数改回去，不影响其他测试和开发数据。
@@ -185,10 +186,106 @@ class FollowIntegrationTest {
         assertThat(redis.hasKey(key)).isTrue();
     }
 
+    // ---------------------------------------------------------------- 取关
+
+    @Test
+    void unfollowDeletesRowAndRestoresCounts() throws Exception {
+        mvc.perform(follow(token4, U3)).andExpect(status().isOk());
+        String key = FollowService.FOLLOW_CACHE_KEY_PREFIX + U4;
+        redis.opsForSet().add(key, "1");
+
+        mvc.perform(unfollow(token4, U3))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.followed").value(false))
+                .andExpect(jsonPath("$.fanCount").value(fans(counts3)));
+
+        assertThat(followRows(U4, U3)).isZero();
+        assertThat(counts(U3)).isEqualTo(counts3);
+        assertThat(counts(U4)).isEqualTo(counts4);
+        assertThat(redis.hasKey(key)).isFalse();
+        mvc.perform(get("/users/{id}", U3).header(HttpHeaders.AUTHORIZATION, "Bearer " + token4))
+                .andExpect(jsonPath("$.followed").value(false));
+    }
+
+    @Test
+    void unfollowWithoutFollowingIsIdempotent() throws Exception {
+        // 没关注过：200，计数不变，也不删缓存（关注集合没有变化）
+        String key = FollowService.FOLLOW_CACHE_KEY_PREFIX + U4;
+        redis.opsForSet().add(key, "1");
+
+        mvc.perform(unfollow(token4, U3))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.followed").value(false))
+                .andExpect(jsonPath("$.fanCount").value(fans(counts3)));
+
+        assertThat(counts(U3)).isEqualTo(counts3);
+        assertThat(counts(U4)).isEqualTo(counts4);
+        assertThat(redis.hasKey(key)).isTrue();
+    }
+
+    @Test
+    void concurrentSameUnfollowCountsOnce() throws Exception {
+        // 先查再删的话多个请求都会以为还关注着，计数减多次；以 DELETE 的影响行数为准只减一次。
+        // 3 原本至少有 2 个粉丝（种子数据），减多次时能看出来，不会被 > 0 挡住
+        mvc.perform(follow(token4, U3)).andExpect(status().isOk());
+
+        runConcurrently(10, i -> unfollow(token4, U3));
+
+        assertThat(followRows(U4, U3)).isZero();
+        assertThat(counts(U3)).isEqualTo(counts3);
+        assertThat(counts(U4)).isEqualTo(counts4);
+    }
+
+    @Test
+    void mutualUnfollowAtTheSameTimeDoesNotDeadlock() throws Exception {
+        for (int round = 0; round < 10; round++) {
+            mvc.perform(follow(token3, U4)).andExpect(status().isOk());
+            mvc.perform(follow(token4, U3)).andExpect(status().isOk());
+
+            runConcurrently(2, i -> i == 0 ? unfollow(token3, U4) : unfollow(token4, U3));
+
+            assertThat(followRows(U3, U4)).isZero();
+            assertThat(followRows(U4, U3)).isZero();
+            assertThat(counts(U3)).isEqualTo(counts3);
+            assertThat(counts(U4)).isEqualTo(counts4);
+        }
+    }
+
+    @Test
+    void unfollowWithDriftedCountStillSucceeds() throws Exception {
+        // 关注关系在，但 4 的关注数已经是 0（计数漂移）：followee > 0 挡住减成负数，
+        // 只记日志，关注关系照样删掉，对方的粉丝数照常减 1
+        mvc.perform(follow(token4, U3)).andExpect(status().isOk());
+        jdbc.update("UPDATE user_info SET followee = 0 WHERE user_id = ?", U4);
+
+        mvc.perform(unfollow(token4, U3))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fanCount").value(fans(counts3)));
+
+        assertThat(followRows(U4, U3)).isZero();
+        assertThat(followee(counts(U4))).isZero();
+        assertThat(fans(counts(U3))).isEqualTo(fans(counts3));
+    }
+
+    @Test
+    void unfollowSelfUnknownAndAnonymous() throws Exception {
+        mvc.perform(unfollow(token4, U4))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("USER_FOLLOW_SELF"));
+        mvc.perform(unfollow(token4, Long.MAX_VALUE))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("USER_NOT_FOUND"));
+        mvc.perform(delete("/users/{id}/follow", U3)).andExpect(status().isUnauthorized());
+    }
+
     // ---------------------------------------------------------------- 工具方法
 
     private MockHttpServletRequestBuilder follow(String token, long followeeId) {
         return put("/users/{id}/follow", followeeId).header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
+    }
+
+    private MockHttpServletRequestBuilder unfollow(String token, long followeeId) {
+        return delete("/users/{id}/follow", followeeId).header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
     }
 
     private interface RequestFactory {
