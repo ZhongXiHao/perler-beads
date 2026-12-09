@@ -44,4 +44,13 @@ interface FollowMapper {
     @Select("SELECT COUNT(*) FROM follow WHERE follow_user_id = #{userId}")
     int countFans(@Param("userId") Long userId);
 
+    /** userId 关注的所有人（不分页），重建 follows:{userId} 用。不能和分页的 selectFolloweeIds 重名：MyBatis 用「接口全名.方法名」作语句 id，不支持重载。 */
+    @Select("SELECT follow_user_id FROM follow WHERE user_id = #{userId}")
+    List<Long> selectAllFolloweeIds(@Param("userId") Long userId);
+
+    /** 两个人都关注了的人，按 id 从小到大取前 limit 个。Redis 不可用或缓存关闭时用；同一张表的自连接，两边都走 uk_user_follow。 */
+    @Select("SELECT a.follow_user_id FROM follow a " +
+            "JOIN follow b ON b.user_id = #{userId2} AND b.follow_user_id = a.follow_user_id " +
+            "WHERE a.user_id = #{userId1} ORDER BY a.follow_user_id LIMIT #{limit}")
+    List<Long> selectCommonFolloweeIds(@Param("userId1") long userId1, @Param("userId2") long userId2, @Param("limit") int limit);
 }

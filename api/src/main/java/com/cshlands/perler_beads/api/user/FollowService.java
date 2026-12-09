@@ -2,6 +2,7 @@ package com.cshlands.perler_beads.api.user;
 
 import com.cshlands.perler_beads.api.common.auth.LoginUser;
 import com.cshlands.perler_beads.api.common.auth.UserHolder;
+import com.cshlands.perler_beads.api.common.cache.CacheClient;
 import com.cshlands.perler_beads.api.common.exception.BizException;
 import com.cshlands.perler_beads.api.common.page.PageQuery;
 import com.cshlands.perler_beads.api.common.page.PageResult;
@@ -9,15 +10,20 @@ import com.cshlands.perler_beads.api.common.transaction.AfterCommit;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
+import org.springframework.data.redis.core.RedisOperations;
+import org.springframework.data.redis.core.SessionCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 
 @Service
 @RequiredArgsConstructor
@@ -28,9 +34,15 @@ class FollowService {
     private final UserMapper userMapper;
     private final StringRedisTemplate redis;
     private final UserService userService;
+    private final CacheClient cacheClient;
 
     /** 关注集合 follows:{userId}，是 MySQL 的缓存：关注、取关后删除，读时重建（见接口文档：共同关注）。 */
     static final String FOLLOW_CACHE_KEY_PREFIX = "follows:";
+    static final Duration FOLLOW_CACHE_TTL = Duration.ofDays(1);
+    /** 1 天 + 0~1 小时：抖动要和 TTL 成比例，30 秒对 1 天的 TTL 起不到错开过期的作用。 */
+    static final Duration FOLLOW_CACHE_TTL_JITTER = Duration.ofHours(1);
+    /** 共同关注最多返回多少人（不分页）。 */
+    static final int COMMON_FOLLOWS_LIMIT = 100;
 
     /**
      * 关注用户
@@ -147,6 +159,103 @@ class FollowService {
                 .map(user -> new UserFollowedVO(user.id(), user.nickName(), user.icon(), followedIds.contains(user.id())))
                 .toList();
         return new PageResult<>(items, total);
+    }
+
+    /**
+     * 我和 userId 都关注了的人，按 id 从小到大，最多 {@link #COMMON_FOLLOWS_LIMIT} 个，followed 固定 true（都是我关注的人）。
+     * 看自己时返回空列表（和自己没有「共同」可言）。
+     */
+    List<UserFollowedVO> getCommonFollowedUsers(Long userId) {
+        long viewerId = UserHolder.require().id();
+        if (userId.equals(viewerId)) {   // 先判断自己，不用查库
+            return List.of();
+        }
+        if (!userMapper.existsById(userId)) {
+            throw new BizException(UserErrorCode.USER_NOT_FOUND);
+        }
+
+        List<Long> commonIds = commonFolloweeIds(viewerId, userId);
+        if (commonIds.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, UserVO> users = requireUsers(commonIds);
+        return commonIds.stream()
+                .map(users::get)
+                .map(user -> new UserFollowedVO(user.id(), user.nickName(), user.icon(), true))
+                .toList();
+    }
+
+    /**
+     * 两个人的共同关注：先 SINTER，结果非空说明两个集合都在（集合只由完整重建写入），一次往返就够；
+     * 为空时再看是真的没有共同关注，还是有集合不在，不在的从 MySQL 重建后再 SINTER 一次。
+     * <p>
+     * 缓存关闭或 Redis 出错时直接查 MySQL（自连接，排序和截断都在 SQL 里）。
+     */
+    private List<Long> commonFolloweeIds(long userId1, long userId2) {
+        if (!cacheClient.isEnabled()) {
+            return followMapper.selectCommonFolloweeIds(userId1, userId2, COMMON_FOLLOWS_LIMIT);
+        }
+        String key1 = FOLLOW_CACHE_KEY_PREFIX + userId1;
+        String key2 = FOLLOW_CACHE_KEY_PREFIX + userId2;
+        try {
+            Set<String> common = redis.opsForSet().intersect(key1, key2);   // 不在 pipeline / 事务里，不会返回 null
+            if (!common.isEmpty()) {
+                return sortAndLimit(common);
+            }
+            // 交集为空：两个集合都在，就是真的没有共同关注
+            boolean has1 = Boolean.TRUE.equals(redis.hasKey(key1));
+            boolean has2 = Boolean.TRUE.equals(redis.hasKey(key2));
+            if (has1 && has2) {
+                return List.of();
+            }
+            // 不在的重建；重建出来是空的（没关注任何人），交集一定为空，不用再 SINTER
+            if (!has1 && !rebuildFollowSet(userId1)) {
+                return List.of();
+            }
+            if (!has2 && !rebuildFollowSet(userId2)) {
+                return List.of();
+            }
+            return sortAndLimit(redis.opsForSet().intersect(key1, key2));
+        } catch (RuntimeException e) {
+            log.warn("读关注集合失败，改查数据库：{}、{}", key1, key2, e);
+            return followMapper.selectCommonFolloweeIds(userId1, userId2, COMMON_FOLLOWS_LIMIT);
+        }
+    }
+
+    /**
+     * 从 MySQL 重建 follows:{userId}，SADD 和 EXPIRE 放在同一个 MULTI 里。返回集合是否非空：
+     * 没关注任何人时不写（Redis 不存空 Set），下次还会查库，一次走索引的空查询，不另存空值标记。
+     * <p>
+     * 不加锁：共同关注不是热点，并发重建写入的内容相同。和取关并发时可能多出一个人，靠过期时间兜底（见接口文档）。
+     */
+    private boolean rebuildFollowSet(long userId) {
+        List<Long> followeeIds = followMapper.selectAllFolloweeIds(userId);
+        if (followeeIds.isEmpty()) {
+            return false;
+        }
+        String key = FOLLOW_CACHE_KEY_PREFIX + userId;
+        String[] members = followeeIds.stream().map(String::valueOf).toArray(String[]::new);
+        Duration ttl = FOLLOW_CACHE_TTL.plusMillis(ThreadLocalRandom.current().nextLong(FOLLOW_CACHE_TTL_JITTER.toMillis() + 1));
+        redis.execute(new SessionCallback<List<Object>>() {
+            @Override
+            @SuppressWarnings({"unchecked", "rawtypes"})
+            public List<Object> execute(RedisOperations ops) throws DataAccessException {
+                ops.multi();
+                ops.opsForSet().add(key, members);
+                ops.expire(key, ttl);
+                return ops.exec();
+            }
+        });
+        return true;
+    }
+
+    /** Redis 里是字符串，先转成数字再排序（按字符串排 "10" 会在 "9" 前面），取前 COMMON_FOLLOWS_LIMIT 个。 */
+    static List<Long> sortAndLimit(Set<String> ids) {
+        return ids.stream()
+                .map(Long::valueOf)
+                .sorted()
+                .limit(COMMON_FOLLOWS_LIMIT)
+                .toList();
     }
 
     /**

@@ -13,6 +13,8 @@ import jakarta.validation.constraints.Pattern;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
+
 @RestController
 class UserController {
 
@@ -90,6 +92,11 @@ class UserController {
             @RequestParam(required = false) Integer size
     ) {
         return followService.getFans(userId, PageQuery.of(page, size));
+    }
+
+    @GetMapping("/users/{id}/common-follows")
+    List<UserFollowedVO> getCommonFollowedUsers(@PathVariable("id") Long userId) {
+        return followService.getCommonFollowedUsers(userId);
     }
 
     record SendCodeRequest(@NotBlank @Pattern(regexp = PHONE_REGEX, message = "手机号格式不正确") String phone) {
