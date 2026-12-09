@@ -123,6 +123,33 @@ class FollowService {
     }
 
     /**
+     * userId 的粉丝，最近关注的在前；followed 和关注列表一样，是当前访问者（可能匿名）是否关注了列表里的人，
+     * 不是「列表里的人是否关注了访问者」。用户不存在时 404：返回空列表会让前端以为这个人没粉丝。
+     */
+    PageResult<UserFollowedVO> getFans(Long userId, PageQuery query) {
+        if (!userMapper.existsById(userId)) {
+            throw new BizException(UserErrorCode.USER_NOT_FOUND);
+        }
+
+        List<Long> fanIds = followMapper.selectFanIds(userId, query.offset(), query.size());
+        int total = followMapper.countFans(userId);
+        if (fanIds.isEmpty()) {
+            return new PageResult<>(List.of(), total);
+        }
+
+        Map<Long, UserVO> users = requireUsers(fanIds);
+        LoginUser viewer = UserHolder.get();
+        // 和关注列表用同一个查询：访问者关注了本页的哪些人
+        Set<Long> followedIds = viewer == null ? Set.of() : filterFollowed(viewer.id(), fanIds);
+
+        List<UserFollowedVO> items = fanIds.stream()
+                .map(users::get)
+                .map(user -> new UserFollowedVO(user.id(), user.nickName(), user.icon(), followedIds.contains(user.id())))
+                .toList();
+        return new PageResult<>(items, total);
+    }
+
+    /**
      * candidateIds 中 userId 关注了的那些人，一次 IN 查询。传入空集合直接返回空集合，避免生成非法的 IN ()。
      * <p>
      * 读 Feed 时要用它过滤已取关的作者，到时改成 public（见接口文档：需要其他模块提供的方法）。

@@ -35,4 +35,13 @@ interface FollowMapper {
 
     /** candidateIds 中 userId 关注了的那些人（一次 IN 查询）。candidateIds 不能为空，否则生成非法的 IN ()，由 Service 先判断。 */
     Set<Long> selectFollowedIn(@Param("userId") Long userId, @Param("candidateIds") Collection<Long> candidateIds);
+
+    /** userId 的粉丝，最近关注的在前（follow.id 倒序），走索引。 */
+    @Select("SELECT user_id FROM follow WHERE follow_user_id = #{userId} ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}")
+    List<Long> selectFanIds(@Param("userId") Long userId, @Param("offset") int offset, @Param("limit") int limit);
+
+    /** 和 selectFanIds 同一个条件；只有一个条件，注解里也没法共用 <sql>，条件变多时改成 XML 再抽出来。 */
+    @Select("SELECT COUNT(*) FROM follow WHERE follow_user_id = #{userId}")
+    int countFans(@Param("userId") Long userId);
+
 }

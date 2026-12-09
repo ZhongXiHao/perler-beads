@@ -27,9 +27,10 @@ import com.cshlands.perler_beads.api.common.auth.LoginSessions;
 import com.cshlands.perler_beads.api.common.auth.LoginUser;
 
 /**
- * GET /users/{id}/followees。
+ * GET /users/{id}/followees（关注列表）和 GET /users/{id}/fans（粉丝列表）。
  * <p>
- * 种子数据：用户 1 先关注 2、再关注 3（按 follow.id 倒序就是 3、2）；用户 2 关注了 1 和 3；用户 4 谁都没关注。
+ * 种子数据（按 follow.id 顺序）：1→2、1→3、2→1、2→3、3→1。所以用户 1 的关注列表是 3、2，粉丝列表也是 3、2
+ * （3→1 比 2→1 晚）；用户 3 的粉丝列表是 2、1；用户 4 没有关注也没有粉丝。
  * 需要新的关注关系时直接插 follow 表（不经过接口，计数不变），用例后删除。
  */
 @SpringBootTest
@@ -47,11 +48,13 @@ class FollowListIntegrationTest {
 
     private String token1;
     private String token2;
+    private String token3;
 
     @BeforeEach
     void setUp() {
         token1 = sessions.create(new LoginUser(1, "拼豆小白", "", LoginUser.ROLE_USER));
         token2 = sessions.create(new LoginUser(2, "像素画师", "", LoginUser.ROLE_USER));
+        token3 = sessions.create(new LoginUser(3, "豆豆收藏家", "", LoginUser.ROLE_USER));
     }
 
     @AfterEach
@@ -59,6 +62,7 @@ class FollowListIntegrationTest {
         jdbc.update("DELETE FROM follow WHERE user_id = 1 AND follow_user_id = 4");
         sessions.remove(token1);
         sessions.remove(token2);
+        sessions.remove(token3);
     }
 
     @Test
@@ -152,6 +156,74 @@ class FollowListIntegrationTest {
         mvc.perform(get("/users/{id}/followees", Long.MAX_VALUE))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("USER_NOT_FOUND"));
+    }
+
+    // ---------------------------------------------------------------- 粉丝列表
+
+    @Test
+    void fansListMostRecentFirstAndPages() throws Exception {
+        mvc.perform(get("/users/{id}/fans", 1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(2))
+                .andExpect(jsonPath("$.items[0].id").value(3))
+                .andExpect(jsonPath("$.items[1].id").value(2))
+                .andExpect(jsonPath("$.items[1].nickName").value("像素画师"))
+                .andExpect(jsonPath("$.items[0].followed").value(false))
+                .andExpect(jsonPath("$.items[1].followed").value(false));
+        mvc.perform(get("/users/{id}/fans?page=2&size=1", 1))
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(2))
+                .andExpect(jsonPath("$.total").value(2));
+    }
+
+    @Test
+    void newFanComesFirst() throws Exception {
+        jdbc.update("INSERT INTO follow (user_id, follow_user_id) VALUES (1, 4)");
+
+        mvc.perform(get("/users/{id}/fans", 4))
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(1));
+    }
+
+    @Test
+    void fansFollowedMeansViewerFollowsThem() throws Exception {
+        // followed 是「访问者是否关注了列表里的人」，不是「列表里的人是否关注了访问者」。
+        // 用户 3 看用户 1 的粉丝：3 没关注 2，但 2 关注了 3，方向反了会把 2 显示成已关注（审查时复现过）
+        mvc.perform(fansAs(token3, 1))
+                .andExpect(jsonPath("$.items[0].id").value(3))
+                .andExpect(jsonPath("$.items[0].followed").value(false))   // 自己
+                .andExpect(jsonPath("$.items[1].id").value(2))
+                .andExpect(jsonPath("$.items[1].followed").value(false));
+        // 用户 2 看用户 1 的粉丝：2 关注了 3；3 没关注 2，方向反了这里会是 false
+        mvc.perform(fansAs(token2, 1))
+                .andExpect(jsonPath("$.items[0].id").value(3))
+                .andExpect(jsonPath("$.items[0].followed").value(true))
+                .andExpect(jsonPath("$.items[1].followed").value(false));   // 自己
+    }
+
+    @Test
+    void fansFollowedIsQueriedOncePerPage() throws Exception {
+        clearInvocations(followMapper);
+
+        mvc.perform(fansAs(token2, 1)).andExpect(status().isOk());
+
+        verify(followMapper, times(1)).selectFollowedIn(anyLong(), anyCollection());
+        verify(followMapper, never()).isFollowed(any(), any());
+    }
+
+    @Test
+    void fansOfUserWithoutFansAndUnknownUser() throws Exception {
+        mvc.perform(get("/users/{id}/fans", 4))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(0))
+                .andExpect(jsonPath("$.total").value(0));
+        mvc.perform(get("/users/{id}/fans", Long.MAX_VALUE))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("USER_NOT_FOUND"));
+    }
+
+    private MockHttpServletRequestBuilder fansAs(String token, long userId) {
+        return get("/users/{id}/fans", userId).header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
     }
 
     private MockHttpServletRequestBuilder as(String token, long userId) {

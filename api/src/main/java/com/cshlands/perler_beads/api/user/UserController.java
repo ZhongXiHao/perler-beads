@@ -82,6 +82,16 @@ class UserController {
         return followService.getFollowedUsers(userId, PageQuery.of(page, size));
     }
 
+    @PublicApi
+    @GetMapping("/users/{id}/fans")
+    PageResult<UserFollowedVO> getFans(
+            @PathVariable("id") Long userId,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
+    ) {
+        return followService.getFans(userId, PageQuery.of(page, size));
+    }
+
     record SendCodeRequest(@NotBlank @Pattern(regexp = PHONE_REGEX, message = "手机号格式不正确") String phone) {
     }
 
