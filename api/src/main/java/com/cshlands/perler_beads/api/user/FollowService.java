@@ -1,7 +1,10 @@
 package com.cshlands.perler_beads.api.user;
 
+import com.cshlands.perler_beads.api.common.auth.LoginUser;
 import com.cshlands.perler_beads.api.common.auth.UserHolder;
 import com.cshlands.perler_beads.api.common.exception.BizException;
+import com.cshlands.perler_beads.api.common.page.PageQuery;
+import com.cshlands.perler_beads.api.common.page.PageResult;
 import com.cshlands.perler_beads.api.common.transaction.AfterCommit;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
@@ -9,6 +12,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -18,6 +27,7 @@ class FollowService {
     private final FollowMapper followMapper;
     private final UserMapper userMapper;
     private final StringRedisTemplate redis;
+    private final UserService userService;
 
     /** 关注集合 follows:{userId}，是 MySQL 的缓存：关注、取关后删除，读时重建（见接口文档：共同关注）。 */
     static final String FOLLOW_CACHE_KEY_PREFIX = "follows:";
@@ -83,6 +93,56 @@ class FollowService {
 
         deleteCache(viewerId);
         return new FansVO(false, fanCount(followeeId));
+    }
+
+    /**
+     * userId 关注的人，最近关注的在前；followed 是当前访问者（可能匿名）是否关注了列表里的人。
+     * 用户不存在时 404：返回空列表会让前端以为这个人没关注任何人。
+     */
+    PageResult<UserFollowedVO> getFollowedUsers(Long userId, PageQuery query) {
+        if (!userMapper.existsById(userId)) {
+            throw new BizException(UserErrorCode.USER_NOT_FOUND);
+        }
+
+        List<Long> followeeIds = followMapper.selectFolloweeIds(userId, query.offset(), query.size());
+        int total = followMapper.countFollowees(userId);
+        if (followeeIds.isEmpty()) {
+            return new PageResult<>(List.of(), total);
+        }
+
+        Map<Long, UserVO> users = requireUsers(followeeIds);
+        LoginUser viewer = UserHolder.get();
+        // 本页的 followed 一次 IN 查询查完。列表里出现访问者自己时，他不会关注自己，结果自然是 false
+        Set<Long> followedIds = viewer == null ? Set.of() : filterFollowed(viewer.id(), followeeIds);
+
+        List<UserFollowedVO> items = followeeIds.stream()   // 按 SQL 的顺序：getBriefByIds 返回的是 Map
+                .map(users::get)
+                .map(user -> new UserFollowedVO(user.id(), user.nickName(), user.icon(), followedIds.contains(user.id())))
+                .toList();
+        return new PageResult<>(items, total);
+    }
+
+    /**
+     * candidateIds 中 userId 关注了的那些人，一次 IN 查询。传入空集合直接返回空集合，避免生成非法的 IN ()。
+     * <p>
+     * 读 Feed 时要用它过滤已取关的作者，到时改成 public（见接口文档：需要其他模块提供的方法）。
+     */
+    Set<Long> filterFollowed(long userId, Collection<Long> candidateIds) {
+        if (candidateIds == null || candidateIds.isEmpty()) {
+            return Set.of();
+        }
+        return followMapper.selectFollowedIn(userId, candidateIds);
+    }
+
+    private Map<Long, UserVO> requireUsers(Collection<Long> userIds) {
+        Set<Long> ids = new HashSet<>(userIds);
+        Map<Long, UserVO> users = userService.getBriefByIds(ids);
+        if (users.size() != ids.size()) {
+            Set<Long> missing = new HashSet<>(ids);
+            missing.removeAll(users.keySet());
+            throw new IllegalStateException("用户信息缺失，userIds=" + missing);
+        }
+        return users;
     }
 
     /** 关注、取关共用的检查，返回当前用户 id。先判断是不是自己（不用查库），再判断对方是否存在。 */

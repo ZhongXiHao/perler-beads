@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cshlands.perler_beads.api.user.FollowMapper">
+    <select id="selectFollowedIn" resultType="long">
+        SELECT follow_user_id FROM follow WHERE user_id = #{userId} AND follow_user_id IN
+        <foreach collection="candidateIds" item="candidateId" open="(" separator="," close=")">
+            #{candidateId}
+        </foreach>
+    </select>
+</mapper>

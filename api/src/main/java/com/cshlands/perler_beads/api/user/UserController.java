@@ -4,6 +4,8 @@ import com.cshlands.perler_beads.api.common.auth.BearerToken;
 import com.cshlands.perler_beads.api.common.auth.LoginUser;
 import com.cshlands.perler_beads.api.common.auth.PublicApi;
 import com.cshlands.perler_beads.api.common.auth.UserHolder;
+import com.cshlands.perler_beads.api.common.page.PageQuery;
+import com.cshlands.perler_beads.api.common.page.PageResult;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -68,6 +70,16 @@ class UserController {
     @DeleteMapping("/users/{id}/follow")
     FansVO unfollow(@PathVariable("id") Long followeeId) {
         return followService.unfollow(followeeId);
+    }
+
+    @PublicApi
+    @GetMapping("/users/{id}/followees")
+    PageResult<UserFollowedVO> getFollowedUsers(
+            @PathVariable("id") Long userId,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size
+    ) {
+        return followService.getFollowedUsers(userId, PageQuery.of(page, size));
     }
 
     record SendCodeRequest(@NotBlank @Pattern(regexp = PHONE_REGEX, message = "手机号格式不正确") String phone) {
