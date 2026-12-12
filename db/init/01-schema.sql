@@ -227,12 +227,13 @@ CREATE TABLE `voucher_order` (
     `voucher_id`  BIGINT UNSIGNED  NOT NULL COMMENT '优惠券',
     `pay_type`    TINYINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '支付方式：1 余额，2 支付宝，3 微信',
     `status`      TINYINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '状态：1 未支付，2 已支付，3 已核销，4 已取消，5 退款中，6 已退款',
+    `once_flag`   TINYINT UNSIGNED NULL     DEFAULT NULL COMMENT '一人一单标记：1 占用名额，NULL 不占（普通券、已取消的秒杀订单）',
     `pay_time`    DATETIME         NULL     DEFAULT NULL COMMENT '支付时间',
     `use_time`    DATETIME         NULL     DEFAULT NULL COMMENT '核销时间',
     `refund_time` DATETIME         NULL     DEFAULT NULL COMMENT '退款时间',
     `create_time` DATETIME         NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '下单时间',
     `update_time` DATETIME         NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (`id`),
-    KEY `idx_user_voucher` (`user_id`, `voucher_id`) COMMENT '一人一单兜底校验、我的订单',
+    UNIQUE KEY `uk_user_voucher_once` (`user_id`, `voucher_id`, `once_flag`) COMMENT '秒杀一人一单兜底、我的订单',
     KEY `idx_voucher` (`voucher_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '券订单';
