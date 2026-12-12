@@ -1,5 +1,8 @@
 package com.cshlands.perler_beads.api.shop;
 
+import com.cshlands.perler_beads.api.common.auth.LoginUser;
+import com.cshlands.perler_beads.api.common.auth.UserHolder;
+import com.cshlands.perler_beads.api.common.exception.BizException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -7,10 +10,11 @@ import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
- * 店铺模块。第一期先只有给其他模块用的只读查询，第 6 天做商户时在这里继续扩展。
+ * 店铺：详情，以及给其他模块用的批量查询。
  */
 @Service
 @RequiredArgsConstructor
@@ -29,5 +33,17 @@ public class ShopService {
         }
         return shopMapper.selectBriefByIds(List.copyOf(new LinkedHashSet<>(shopIds))).stream()
                 .collect(Collectors.toMap(ShopBriefVO::id, s -> s));
+    }
+
+    /** 店铺详情。mine 的条件和写操作的鉴权一致（是商家，而且是这家店的店主），匿名和未认领的店都是 false。 */
+    ShopVO get(long id) {
+        ShopRow row = shopMapper.selectById(id);
+        if (row == null) {
+            throw new BizException(ShopErrorCode.SHOP_NOT_FOUND);
+        }
+
+        LoginUser viewer = UserHolder.get();
+        boolean mine = viewer != null && viewer.isMerchant() && Objects.equals(viewer.id(), row.ownerId());
+        return ShopVO.of(row, mine);
     }
 }
