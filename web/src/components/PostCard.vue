@@ -55,9 +55,9 @@ function open() {
       <LikeButton :post-id="post.id" :liked="post.liked" :like-count="post.likeCount" @change="onLike" />
       <span class="muted comments">💬 {{ post.commentCount }}</span>
       <RouterLink
-        :to="{ name: 'posts', query: { authorId: post.author.id } }"
+        :to="{ name: 'user', params: { id: post.author.id } }"
         class="author"
-        :title="`只看 ${post.author.nickName} 的帖子`"
+        :title="`${post.author.nickName} 的主页`"
         @click.stop
       >
         <UserAvatar :user="post.author" :size="20" />

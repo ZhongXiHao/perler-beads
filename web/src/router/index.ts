@@ -52,6 +52,13 @@ const router = createRouter({
       meta: { title: '图纸详情' },
     },
     {
+      // 帖子、关注、粉丝、共同关注是同一页的标签（?tab=），不单独设路由
+      path: '/users/:id(\\d+)',
+      name: 'user',
+      component: () => import('@/views/UserView.vue'),
+      meta: { title: '用户主页' },
+    },
+    {
       path: '/mine',
       name: 'mine',
       component: () => import('@/views/MyPatternsView.vue'),

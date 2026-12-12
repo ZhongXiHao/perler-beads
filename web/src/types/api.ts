@@ -29,6 +29,7 @@ export type ErrorCode =
   | 'INTERNAL_ERROR'
   | 'USER_CODE_INVALID'
   | 'USER_NOT_FOUND'
+  | 'USER_FOLLOW_SELF'
   | 'PATTERN_NOT_FOUND'
   | 'PATTERN_FORBIDDEN'
   | 'PATTERN_VERSION_CONFLICT'
@@ -49,6 +50,22 @@ export type ErrorCode =
 export interface PageResult<T> {
   items: T[]
   total: number
+}
+
+/** 滚动分页（关注 Feed）。下一页把 minTime 作为 max、offset 原样带上；只有 minTime 为 0 才表示没有更多 */
+export interface ScrollResult<T> {
+  /** 可能为空但后面还有：这一页的帖子全被过滤掉了（已删除或已取关） */
+  items: T[]
+  minTime: number
+  offset: number
+}
+
+export interface ScrollQuery {
+  /** 第一页不传 */
+  max?: number
+  /** 第一页不传 */
+  offset?: number
+  size?: number
 }
 
 export interface PageQuery {
@@ -84,6 +101,28 @@ export interface UserBrief {
   id: number
   nickName: string
   icon: string
+}
+
+/** GET /users/{id}，用户主页顶部 */
+export interface UserProfile extends UserBrief {
+  introduce: string
+  fanCount: number
+  followeeCount: number
+  /** 当前访问者是否关注了他；匿名、看自己时为 false */
+  followed: boolean
+}
+
+/** 关注列表、粉丝列表、共同关注的一项 */
+export interface UserCard extends UserBrief {
+  /** 当前访问者是否关注了这个人，不是对方是否关注了我；匿名、列表里是自己时为 false */
+  followed: boolean
+}
+
+/** 关注 / 取关的结果 */
+export interface FollowResult {
+  followed: boolean
+  /** 对方最新的粉丝数 */
+  fanCount: number
 }
 
 // ---------- 色卡 ----------

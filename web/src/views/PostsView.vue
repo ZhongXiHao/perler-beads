@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 帖子列表：最新（GET /posts，可按类型、作者筛选）和热门（GET /posts/hot）。
+ * 帖子列表：最新（GET /posts，可按类型、作者筛选）、热门（GET /posts/hot）和关注（FollowFeed，滚动加载）。
  * 标签页、类型、作者、页码都放在地址栏里，刷新和返回能回到同一个位置。
  */
 import { computed, ref, watch } from 'vue'
@@ -11,6 +11,7 @@ import type { Post, PostType } from '@/types/api'
 import { isPostType, POST_TYPE_KEYS, POST_TYPES } from '@/utils/postType'
 import { useAuthStore } from '@/stores/auth'
 import PostCard from '@/components/PostCard.vue'
+import FollowFeed from '@/components/FollowFeed.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -21,7 +22,8 @@ const items = ref<Post[]>([])
 const total = ref(0)
 const loading = ref(false)
 
-const tab = computed<'latest' | 'hot'>(() => (route.query.tab === 'hot' ? 'hot' : 'latest'))
+type Tab = 'latest' | 'hot' | 'feed'
+const tab = computed<Tab>(() => (route.query.tab === 'hot' || route.query.tab === 'feed' ? route.query.tab : 'latest'))
 const type = computed<PostType | ''>(() => (isPostType(route.query.type) ? route.query.type : ''))
 const authorId = computed(() => {
   const n = Number(route.query.authorId)
@@ -38,6 +40,11 @@ const authorName = computed(() => {
 let requestSeq = 0
 async function load() {
   const seq = ++requestSeq
+  // 关注 Feed 由 FollowFeed 自己加载
+  if (tab.value === 'feed') {
+    loading.value = false
+    return
+  }
   loading.value = true
   try {
     const res =
@@ -68,8 +75,8 @@ function onType(v: string | number | boolean | undefined) {
 }
 
 function onTab(name: string | number) {
-  // 热门榜不支持筛选，切过去时去掉类型和作者
-  setQuery(name === 'hot' ? { tab: 'hot', type: undefined, authorId: undefined } : { tab: undefined })
+  // 热门榜和关注 Feed 不支持筛选，切过去时去掉类型和作者
+  setQuery(name === 'latest' ? { tab: undefined } : { tab: String(name), type: undefined, authorId: undefined })
 }
 </script>
 
@@ -83,31 +90,35 @@ function onTab(name: string | number) {
     <el-tabs :model-value="tab" class="tabs" @tab-change="onTab">
       <el-tab-pane label="最新" name="latest" />
       <el-tab-pane label="热门" name="hot" />
+      <el-tab-pane label="关注" name="feed" />
     </el-tabs>
 
-    <div v-if="tab === 'latest'" class="filters">
-      <el-radio-group :model-value="type" size="small" @change="onType">
-        <el-radio-button value="">全部</el-radio-button>
-        <el-radio-button v-for="t in POST_TYPE_KEYS" :key="t" :value="t">{{ POST_TYPES[t].label }}</el-radio-button>
-      </el-radio-group>
-      <el-tag v-if="authorId" closable @close="setQuery({ authorId: undefined })">只看 {{ authorName }} 的帖子</el-tag>
-    </div>
-    <p v-else class="muted hot-note">按点赞和评论人数排名，新帖也有机会上榜</p>
+    <FollowFeed v-if="tab === 'feed'" />
+    <template v-else>
+      <div v-if="tab === 'latest'" class="filters">
+        <el-radio-group :model-value="type" size="small" @change="onType">
+          <el-radio-button value="">全部</el-radio-button>
+          <el-radio-button v-for="t in POST_TYPE_KEYS" :key="t" :value="t">{{ POST_TYPES[t].label }}</el-radio-button>
+        </el-radio-group>
+        <el-tag v-if="authorId" closable @close="setQuery({ authorId: undefined })">只看 {{ authorName }} 的帖子</el-tag>
+      </div>
+      <p v-else class="muted hot-note">按点赞和评论人数排名，新帖也有机会上榜</p>
 
-    <div v-loading="loading" class="list">
-      <PostCard v-for="p in items" :key="p.id" :post="p" />
-      <el-empty v-if="!loading && items.length === 0" :description="authorId ? '还没有发过帖子' : '还没有帖子，来发第一帖吧'" />
-    </div>
+      <div v-loading="loading" class="list">
+        <PostCard v-for="p in items" :key="p.id" :post="p" />
+        <el-empty v-if="!loading && items.length === 0" :description="authorId ? '还没有发过帖子' : '还没有帖子，来发第一帖吧'" />
+      </div>
 
-    <div v-if="total > PAGE_SIZE" class="pager">
-      <el-pagination
-        layout="prev, pager, next"
-        :total="total"
-        :page-size="PAGE_SIZE"
-        :current-page="page"
-        @current-change="(p: number) => setQuery({ page: p > 1 ? String(p) : undefined })"
-      />
-    </div>
+      <div v-if="total > PAGE_SIZE" class="pager">
+        <el-pagination
+          layout="prev, pager, next"
+          :total="total"
+          :page-size="PAGE_SIZE"
+          :current-page="page"
+          @current-change="(p: number) => setQuery({ page: p > 1 ? String(p) : undefined })"
+        />
+      </div>
+    </template>
   </div>
 </template>
 

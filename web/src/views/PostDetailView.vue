@@ -63,7 +63,8 @@ async function load(id: number) {
 watch(
   () => route.params.id,
   (id) => {
-    if (id) load(Number(id))
+    // 点作者去用户主页时 params.id 会先变成用户 id，不能拿去请求
+    if (id && route.name === 'post-detail') load(Number(id))
   },
   { immediate: true },
 )
@@ -189,7 +190,7 @@ async function removePost() {
     <template v-else-if="post">
       <article class="panel post">
         <header class="head">
-          <RouterLink :to="{ name: 'posts', query: { authorId: post.author.id } }" class="author">
+          <RouterLink :to="{ name: 'user', params: { id: post.author.id } }" class="author">
             <UserAvatar :user="post.author" :size="40" />
             <div>
               <div class="name">{{ post.author.nickName }}</div>
@@ -266,10 +267,13 @@ async function removePost() {
 
         <ol class="comment-list">
           <li v-for="(c, i) in comments" :key="c.id" class="comment">
-            <UserAvatar :user="c.author" :size="32" />
+            <!-- 头像和昵称是同一个链接，键盘只停在昵称上 -->
+            <RouterLink :to="{ name: 'user', params: { id: c.author.id } }" tabindex="-1" aria-hidden="true">
+              <UserAvatar :user="c.author" :size="32" />
+            </RouterLink>
             <div class="comment-body">
               <div class="comment-meta">
-                <span class="name">{{ c.author.nickName }}</span>
+                <RouterLink :to="{ name: 'user', params: { id: c.author.id } }" class="name">{{ c.author.nickName }}</RouterLink>
                 <el-tag v-if="c.author.id === post.author.id" size="small" type="info" effect="plain">作者</el-tag>
                 <span class="muted time">{{ i + 1 }} 楼 · {{ formatTime(c.createTime) }}</span>
                 <el-button
@@ -324,7 +328,8 @@ async function removePost() {
   font-weight: 600;
 }
 
-.author:hover .name {
+.author:hover .name,
+a.name:hover {
   color: var(--el-color-primary);
 }
 

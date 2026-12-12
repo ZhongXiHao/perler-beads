@@ -49,8 +49,8 @@ async function onLogout() {
           </span>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item @click="router.push({ name: 'posts', query: { authorId: auth.me?.id } })">
-                我的帖子
+              <el-dropdown-item v-if="auth.me" @click="router.push({ name: 'user', params: { id: auth.me.id } })">
+                我的主页
               </el-dropdown-item>
               <el-dropdown-item @click="router.push('/mine')">我的图纸</el-dropdown-item>
               <el-dropdown-item @click="router.push('/favorites')">我的收藏</el-dropdown-item>

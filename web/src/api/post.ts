@@ -9,6 +9,8 @@ import type {
   PageResult,
   Post,
   PostListQuery,
+  ScrollQuery,
+  ScrollResult,
   UploadedImage,
   UserBrief,
 } from '@/types/api'
@@ -53,6 +55,12 @@ export async function listPosts(query: PostListQuery): Promise<PageResult<Post>>
 /** 热门帖子榜 */
 export async function listHotPosts(query: PageQuery): Promise<PageResult<Post>> {
   const res = await http.get<PageResult<Post>>('/posts/hot', { params: query })
+  return res.data
+}
+
+/** 关注的人发的帖子，滚动分页，要登录 */
+export async function listFeed(query: ScrollQuery): Promise<ScrollResult<Post>> {
+  const res = await http.get<ScrollResult<Post>>('/posts/feed', { params: query })
   return res.data
 }
 

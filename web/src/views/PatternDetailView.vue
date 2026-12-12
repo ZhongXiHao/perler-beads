@@ -11,6 +11,7 @@ import { formatTime, STATUS_TAG, STATUS_TEXT } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
 import PatternCanvas from '@/components/PatternCanvas.vue'
 import FavoriteButton from '@/components/FavoriteButton.vue'
+import UserAvatar from '@/components/UserAvatar.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -52,7 +53,8 @@ async function load(id: number) {
 watch(
   () => route.params.id,
   (id) => {
-    if (id) load(Number(id))
+    // 点作者去用户主页时 params.id 会先变成用户 id，不能拿去请求
+    if (id && route.name === 'pattern-detail') load(Number(id))
   },
   { immediate: true },
 )
@@ -153,7 +155,12 @@ async function copyList() {
           <div class="panel info">
             <dl>
               <dt>作者</dt>
-              <dd>{{ pattern.author.nickName }}</dd>
+              <dd>
+                <RouterLink :to="{ name: 'user', params: { id: pattern.author.id } }" class="author">
+                  <UserAvatar :user="pattern.author" :size="20" />
+                  <span>{{ pattern.author.nickName }}</span>
+                </RouterLink>
+              </dd>
               <dt>尺寸</dt>
               <dd>{{ pattern.width }} × {{ pattern.height }}</dd>
               <dt>品牌</dt>
@@ -283,6 +290,16 @@ dt {
 
 dd {
   margin: 0;
+}
+
+.author {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.author:hover {
+  color: var(--el-color-primary);
 }
 
 .usage {

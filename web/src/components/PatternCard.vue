@@ -1,5 +1,9 @@
 <script setup lang="ts">
-/** 图纸卡片：图纸广场、热门榜、我的收藏共用。右下角放按钮（插槽 actions） */
+/**
+ * 图纸卡片：图纸广场、热门榜、我的收藏共用。右下角放按钮（插槽 actions）。
+ * 整张卡片可点，但里面还有作者链接，<a> 不能嵌套，所以只有标题是真正的链接，
+ * 用 ::after 铺满卡片；作者和按钮用 z-index 放在它上面。
+ */
 import type { UserBrief } from '@/types/api'
 import PatternThumb from './PatternThumb.vue'
 
@@ -22,25 +26,28 @@ defineProps<{
 </script>
 
 <template>
-  <RouterLink :to="`/patterns/${pattern.id}`" class="card panel">
+  <article class="card panel">
     <div class="thumb-wrap">
       <PatternThumb :url="pattern.thumbnailUrl" :width="pattern.width" :height="pattern.height" />
       <span v-if="rank" class="rank" :class="{ top: rank <= 3 }">{{ rank }}</span>
     </div>
-    <div class="title" :title="pattern.title">{{ pattern.title }}</div>
+    <div class="title">
+      <RouterLink :to="`/patterns/${pattern.id}`" :title="pattern.title" class="cover-link">{{ pattern.title }}</RouterLink>
+    </div>
     <div class="meta muted">
-      <span class="author">{{ pattern.author.nickName }}</span>
+      <RouterLink :to="{ name: 'user', params: { id: pattern.author.id } }" class="author">{{ pattern.author.nickName }}</RouterLink>
       <span>{{ time }}</span>
     </div>
     <div class="foot">
       <span class="muted stats">{{ pattern.beadCount }} 颗 · {{ pattern.colorCount }} 色</span>
-      <slot name="actions" />
+      <div class="actions"><slot name="actions" /></div>
     </div>
-  </RouterLink>
+  </article>
 </template>
 
 <style scoped>
 .card {
+  position: relative;
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -53,6 +60,32 @@ defineProps<{
 .card:hover {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
   transform: translateY(-2px);
+}
+
+.cover-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: 10px;
+}
+
+.cover-link:focus-visible {
+  outline: none;
+}
+
+.cover-link:focus-visible::after {
+  outline: 2px solid var(--el-color-primary);
+}
+
+.author,
+.actions {
+  position: relative;
+  z-index: 2;
+}
+
+.author:hover {
+  color: var(--el-color-primary);
 }
 
 .thumb-wrap {
