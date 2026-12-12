@@ -1,14 +1,19 @@
 package com.cshlands.perler_beads.api.post;
 
+import com.cshlands.perler_beads.api.common.page.ScrollQuery;
 import com.cshlands.perler_beads.api.user.FollowQuery;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 
 /**
  * 关注 Feed 的收件箱（推模式）：{@code feed:{粉丝 id}} → ZSET，member 是 {@code post:{帖子 id}}，score 是发帖时间（毫秒）。
@@ -50,5 +55,42 @@ class PostFeed {
             }
             return null;
         });
+    }
+
+    /**
+     * 读 viewerId 收件箱的一页，最新的在前。minTime 和 nextOffset 是收件箱里的位置，所以按原始条目算，
+     * 已删除、已取关的帖子也占位置，由调用方在这之后过滤。
+     * <p>
+     * 被过滤的条目不从收件箱移除：移除会让后面的条目往前移，下一页的 offset 就会跳过还没返回的帖子。
+     */
+    FeedPage readPage(long viewerId, ScrollQuery query) {
+        Set<ZSetOperations.TypedTuple<String>> entries = redis.opsForZSet().reverseRangeByScoreWithScores(
+                FEED_KEY_PREFIX + viewerId, 0, query.max(), query.offset(), query.size());
+        if (entries == null || entries.isEmpty()) {
+            return new FeedPage(List.of(), 0, 0);
+        }
+
+        long minTime = 0;
+        int nextOffset = 0;   // 本页里 score 等于 minTime 的条数
+        List<Long> postIds = new ArrayList<>(entries.size());
+        for (ZSetOperations.TypedTuple<String> entry : entries) {
+            long time = Objects.requireNonNull(entry.getScore()).longValue();
+            if (time != minTime) {
+                minTime = time;
+                nextOffset = 0;
+            }
+            nextOffset++;
+
+            // 只认 post:{id}，跳过以后可能加入的其他类型
+            String member = Objects.requireNonNull(entry.getValue());
+            if (member.startsWith(POST_MEMBER_PREFIX)) {
+                postIds.add(Long.valueOf(member.substring(POST_MEMBER_PREFIX.length())));
+            }
+        }
+        // 整页的 score 都等于本次的 max：之前的页跳过的也要算上，否则同一秒的帖子超过两页时会一直返回同一页
+        if (minTime == query.max()) {
+            nextOffset += query.offset();
+        }
+        return new FeedPage(postIds, minTime, nextOffset);
     }
 }

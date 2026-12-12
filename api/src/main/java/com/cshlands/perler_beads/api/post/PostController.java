@@ -3,8 +3,11 @@ package com.cshlands.perler_beads.api.post;
 import com.cshlands.perler_beads.api.common.auth.PublicApi;
 import com.cshlands.perler_beads.api.common.page.PageQuery;
 import com.cshlands.perler_beads.api.common.page.PageResult;
+import com.cshlands.perler_beads.api.common.page.ScrollQuery;
+import com.cshlands.perler_beads.api.common.page.ScrollResult;
 import com.cshlands.perler_beads.api.user.UserVO;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -88,5 +91,15 @@ class PostController {
     PageResult<PostVO> listHotPosts(@RequestParam(required = false) Integer page,
                                     @RequestParam(required = false) Integer size) {
         return postService.getHotPosts(PageQuery.of(page, size));
+    }
+
+    /** 关注的人发的帖子，滚动分页：下一页的 max、offset 用上一页返回的 minTime、offset，minTime 为 0 时没有更多。 */
+    @GetMapping("/feed")
+    ScrollResult<PostVO> feed(
+            @RequestParam(required = false) Long max,
+            @RequestParam(defaultValue = "0") @Min(0) int offset,
+            @RequestParam(required = false) Integer size
+    ) {
+        return postService.feed(ScrollQuery.of(max, offset, size));
     }
 }

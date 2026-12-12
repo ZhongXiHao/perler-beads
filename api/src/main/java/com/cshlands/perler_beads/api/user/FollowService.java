@@ -35,6 +35,7 @@ class FollowService {
     private final StringRedisTemplate redis;
     private final UserService userService;
     private final CacheClient cacheClient;
+    private final FollowQuery followQuery;
 
     /** 关注集合 follows:{userId}，是 MySQL 的缓存：关注、取关后删除，读时重建（见接口文档：共同关注）。 */
     static final String FOLLOW_CACHE_KEY_PREFIX = "follows:";
@@ -125,7 +126,7 @@ class FollowService {
         Map<Long, UserVO> users = requireUsers(followeeIds);
         LoginUser viewer = UserHolder.get();
         // 本页的 followed 一次 IN 查询查完。列表里出现访问者自己时，他不会关注自己，结果自然是 false
-        Set<Long> followedIds = viewer == null ? Set.of() : filterFollowed(viewer.id(), followeeIds);
+        Set<Long> followedIds = viewer == null ? Set.of() : followQuery.filterFollowed(viewer.id(), followeeIds);
 
         List<UserFollowedVO> items = followeeIds.stream()   // 按 SQL 的顺序：getBriefByIds 返回的是 Map
                 .map(users::get)
@@ -152,7 +153,7 @@ class FollowService {
         Map<Long, UserVO> users = requireUsers(fanIds);
         LoginUser viewer = UserHolder.get();
         // 和关注列表用同一个查询：访问者关注了本页的哪些人
-        Set<Long> followedIds = viewer == null ? Set.of() : filterFollowed(viewer.id(), fanIds);
+        Set<Long> followedIds = viewer == null ? Set.of() : followQuery.filterFollowed(viewer.id(), fanIds);
 
         List<UserFollowedVO> items = fanIds.stream()
                 .map(users::get)
@@ -256,18 +257,6 @@ class FollowService {
                 .sorted()
                 .limit(COMMON_FOLLOWS_LIMIT)
                 .toList();
-    }
-
-    /**
-     * candidateIds 中 userId 关注了的那些人，一次 IN 查询。传入空集合直接返回空集合，避免生成非法的 IN ()。
-     * <p>
-     * 读 Feed 时要用它过滤已取关的作者，到时改成 public（见接口文档：需要其他模块提供的方法）。
-     */
-    Set<Long> filterFollowed(long userId, Collection<Long> candidateIds) {
-        if (candidateIds == null || candidateIds.isEmpty()) {
-            return Set.of();
-        }
-        return followMapper.selectFollowedIn(userId, candidateIds);
     }
 
     private Map<Long, UserVO> requireUsers(Collection<Long> userIds) {

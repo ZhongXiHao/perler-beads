@@ -5,11 +5,14 @@ import com.cshlands.perler_beads.api.common.auth.UserHolder;
 import com.cshlands.perler_beads.api.common.exception.BizException;
 import com.cshlands.perler_beads.api.common.page.PageQuery;
 import com.cshlands.perler_beads.api.common.page.PageResult;
+import com.cshlands.perler_beads.api.common.page.ScrollQuery;
+import com.cshlands.perler_beads.api.common.page.ScrollResult;
 import com.cshlands.perler_beads.api.common.transaction.AfterCommit;
 import com.cshlands.perler_beads.api.pattern.PatternRefService;
 import com.cshlands.perler_beads.api.pattern.PatternRefVO;
 import com.cshlands.perler_beads.api.shop.ShopBriefVO;
 import com.cshlands.perler_beads.api.shop.ShopService;
+import com.cshlands.perler_beads.api.user.FollowQuery;
 import com.cshlands.perler_beads.api.user.UserService;
 import com.cshlands.perler_beads.api.user.UserVO;
 import lombok.RequiredArgsConstructor;
@@ -21,6 +24,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +46,7 @@ class PostService {
     private final StringRedisTemplate stringRedisTemplate;
     private final PostHotRank postHotRank;
     private final PostFeed postFeed;
+    private final FollowQuery followQuery;
 
     private static final Pattern IMAGE_URL =
             Pattern.compile("^/api/uploads/\\d{4}/\\d{2}/[0-9a-f]{32}\\.(jpg|png|webp)$");
@@ -140,6 +145,28 @@ class PostService {
     PageResult<PostVO> list(PageQuery query, PostType type, Long authorId) {
         List<PostRow> rows = postMapper.selectByUserIdAndType(authorId, type, query.offset(), query.size());
         return new PageResult<>(toVOs(rows, currentUserIdOrNull()), postMapper.countByUserIdAndType(authorId, type));
+    }
+
+    /**
+     * 关注 Feed：读收件箱的一页，去掉已删除的帖子和已取关的作者的帖子，按收件箱的顺序返回。
+     * <p>
+     * 过滤后 items 可能比 size 少，甚至为空，但后面还有：是否还有更多只看 minTime 是不是 0。
+     */
+    ScrollResult<PostVO> feed(ScrollQuery query) {
+        long viewerId = UserHolder.require().id();
+        FeedPage page = postFeed.readPage(viewerId, query);
+        if (page.postIds().isEmpty()) {
+            return new ScrollResult<>(List.of(), page.minTime(), page.nextOffset());
+        }
+
+        Map<Long, PostRow> posts = postMapper.selectByIds(page.postIds()).stream()   // SQL 里已过滤 deleted
+                .collect(Collectors.toMap(PostRow::id, row -> row));
+        Set<Long> followedAuthorIds = followQuery.filterFollowed(viewerId, collectIds(posts.values(), PostRow::userId));
+        List<PostRow> rows = page.postIds().stream()
+                .map(posts::get)
+                .filter(row -> row != null && followedAuthorIds.contains(row.userId()))
+                .toList();
+        return new ScrollResult<>(toVOs(rows, viewerId), page.minTime(), page.nextOffset());
     }
 
     /**
@@ -284,7 +311,7 @@ class PostService {
     }
 
     /** 取出某一列关联 id，去掉 null（没有关联）和重复。 */
-    private static Set<Long> collectIds(List<PostRow> rows, Function<PostRow, Long> column) {
+    private static Set<Long> collectIds(Collection<PostRow> rows, Function<PostRow, Long> column) {
         return rows.stream().map(column).filter(Objects::nonNull).collect(Collectors.toSet());
     }
 
