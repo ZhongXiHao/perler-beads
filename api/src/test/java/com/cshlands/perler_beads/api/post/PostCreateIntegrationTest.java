@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -82,12 +83,17 @@ class PostCreateIntegrationTest {
     /** 图纸模块的 PatternHotRank 是 package-private，这里只能写 key 本身。 */
     private static final String PATTERN_HOT_RANK_KEY = "rank:pattern:hot";
 
-    /** 删除本测试类前缀的帖子和图纸；帖子先从热门榜移除（发帖、点赞、评论都会把帖子写进榜单）。 */
+    /** 删除本测试类前缀的帖子和图纸；帖子先从热门榜和粉丝的收件箱移除（发帖、点赞、评论都会写榜单，发帖会推送收件箱）。 */
     static void cleanUp(JdbcTemplate jdbc, StringRedisTemplate redis) {
         Object[] postIds = jdbc.queryForList("SELECT id FROM post WHERE title LIKE ?", String.class, TITLE_PREFIX + "%")
                 .toArray();
         if (postIds.length > 0) {
             redis.opsForZSet().remove(PostHotRank.HOT_RANK_KEY, postIds);
+            // 发帖会推送到作者粉丝的收件箱（种子用户互相关注），不清理的话开发环境的 Feed 里会堆积已删除的帖子
+            Object[] members = Arrays.stream(postIds).map(id -> PostFeed.POST_MEMBER_PREFIX + id).toArray();
+            for (String key : redis.keys(PostFeed.FEED_KEY_PREFIX + "*")) {
+                redis.opsForZSet().remove(key, members);
+            }
         }
         jdbc.update("DELETE FROM post WHERE title LIKE ?", TITLE_PREFIX + "%");
         // 发帖、删帖会改图纸的被引用数并写热门图纸榜（rank:pattern:hot），图纸也要从榜上移除

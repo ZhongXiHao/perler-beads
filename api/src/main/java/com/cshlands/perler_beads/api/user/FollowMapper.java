@@ -53,4 +53,8 @@ interface FollowMapper {
             "JOIN follow b ON b.user_id = #{userId2} AND b.follow_user_id = a.follow_user_id " +
             "WHERE a.user_id = #{userId1} ORDER BY a.follow_user_id LIMIT #{limit}")
     List<Long> selectCommonFolloweeIds(@Param("userId1") long userId1, @Param("userId2") long userId2, @Param("limit") int limit);
+
+    /** userId 的所有粉丝，不分页，用于 feed 流 */
+    @Select("SELECT user_id FROM follow WHERE follow_user_id = #{userId}")
+    List<Long> selectAllFanIds(@Param("userId") Long userId);
 }

@@ -41,6 +41,7 @@ class PostService {
     private final UserService userService;
     private final StringRedisTemplate stringRedisTemplate;
     private final PostHotRank postHotRank;
+    private final PostFeed postFeed;
 
     private static final Pattern IMAGE_URL =
             Pattern.compile("^/api/uploads/\\d{4}/\\d{2}/[0-9a-f]{32}\\.(jpg|png|webp)$");
@@ -82,7 +83,12 @@ class PostService {
 
         // 5. 事务提交后再加进热门榜：在事务里写的话，事务回滚后榜单里就多了一个不存在的帖子
         AfterCommit.run("更新帖子 " + post.getId() + " 的热门分数", () -> postHotRank.addOrUpdatePostScore(post.getId()));
-        return getDetail(post.getId());
+        PostVO detail = getDetail(post.getId());
+
+        // 6. 同样在提交后推送到粉丝的收件箱。score 用库里的 create_time，和帖子显示的时间一致
+        AfterCommit.run("推送帖子 " + post.getId() + " 到作者 " + userId + " 的粉丝收件箱",
+                () -> postFeed.pushToFans(userId, detail.id(), detail.createTime()));
+        return detail;
     }
 
     /**
