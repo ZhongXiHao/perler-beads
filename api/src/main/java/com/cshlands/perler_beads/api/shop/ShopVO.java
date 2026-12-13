@@ -19,7 +19,7 @@ record ShopVO(
         return new ShopVO(
                 row.id(),
                 row.name(),
-                row.images() == null || row.images().isBlank() ? List.of() : List.of(row.images().split(",")),
+                row.imageList(),
                 row.area(),
                 row.address(),
                 row.x(),
