@@ -6,6 +6,8 @@ import com.cshlands.perler_beads.api.common.exception.BizException;
 import com.cshlands.perler_beads.api.common.page.PageQuery;
 import com.cshlands.perler_beads.api.common.page.PageResult;
 import com.cshlands.perler_beads.api.shop.ShopGeo.NearbyShop;
+import com.cshlands.perler_beads.api.upload.ImageValidation;
+import com.cshlands.perler_beads.api.upload.ImageValidationResult;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,7 +21,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * 店铺：详情、附近的店，以及给其他模块用的批量查询。
+ * 店铺：详情、附近的店、商家管理自己的店，以及给其他模块用的批量查询。
  */
 @Service
 @RequiredArgsConstructor
@@ -77,6 +79,47 @@ public class ShopService {
         return new PageResult<>(toDistanceVOs(page), all.size());
     }
 
+    /** 当前用户管理的店铺，没有时返回空列表。 */
+    List<ShopVO> myShops() {
+        LoginUser user = UserHolder.require();
+
+        // 不是店主，就返回空列表，因为他确实没有店铺。不要抛异常
+        if (!user.isMerchant()) {
+            return List.of();
+        }
+        return shopMapper.selectByOwnerId(user.id()).stream()
+                .map(row -> ShopVO.of(row, true))
+                .toList();
+    }
+
+    /**
+     * 店主修改店铺资料，整体覆盖。
+     * 只有一条 UPDATE，不开事务，所以它返回时已经提交，后面可以直接写 Redis。
+     */
+    ShopVO update(long shopId, UpdateShopRequest request) {
+        LoginUser viewer = UserHolder.require();
+        requireOwned(shopId, viewer);
+        ImageValidationResult result = ImageValidation.checkImageUrls(request.images());
+        if (!result.isValid()) {
+            throw new BizException(ShopErrorCode.SHOP_IMAGES_INVALID, result.message());
+        }
+
+        if (!ShopGeo.isValidCoordinate(request.x(), request.y())) {
+            throw new BizException(ShopErrorCode.SHOP_COORDINATE_INVALID);
+        }
+
+        int affected = shopMapper.update(UpdateShop.fromRequest(shopId, viewer.id(), request));
+        // 检查之后店主变更了
+        if (affected != 1) {
+            throw new BizException(ShopErrorCode.SHOP_FORBIDDEN);
+        }
+
+        // 坐标用重新查出来的，不用请求里的：两个修改同时发生时，后写 Redis 的多半能写入最新值
+        ShopVO shopVO = get(shopId);
+        shopGeo.update(shopVO.id(), shopVO.x(), shopVO.y());
+        return shopVO;
+    }
+
     /** 一次 IN 查询补全店铺资料。IN 不保证顺序，按传入的顺序（由近到远）组装。 */
     private List<ShopDistanceVO> toDistanceVOs(List<NearbyShop> nearby) {
         if (nearby.isEmpty()) {
@@ -96,5 +139,16 @@ public class ShopService {
             vos.add(ShopDistanceVO.of(row, Math.round(shop.distance()), row.isManagedBy(viewer)));
         }
         return vos;
+    }
+
+    /** 检查当前用户能管理这家店：店铺不存在抛 404，不是商家或不是店主抛 403。 */
+    public void requireOwned(long shopId, LoginUser user) {
+        ShopRow row = shopMapper.selectById(shopId);
+        if (row == null) {
+            throw new BizException(ShopErrorCode.SHOP_NOT_FOUND);
+        }
+        if (!row.isManagedBy(user)) {
+            throw new BizException(ShopErrorCode.SHOP_FORBIDDEN);
+        }
     }
 }

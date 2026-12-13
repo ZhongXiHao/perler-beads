@@ -19,4 +19,8 @@ interface ShopMapper {
 
     @Select("SELECT id, x, y FROM shop")
     List<ShopLocationRow> selectAllLocations();
+
+    List<ShopRow> selectByOwnerId(@Param("ownerId") long ownerId);
+
+    int update(UpdateShop update);
 }

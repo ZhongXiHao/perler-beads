@@ -27,4 +27,24 @@
             #{shopId}
         </foreach>
     </select>
+    
+    <select id="selectByOwnerId" resultType="com.cshlands.perler_beads.api.shop.ShopRow">
+        SELECT
+        <include refid="shopColumns"/>
+        FROM shop WHERE owner_id = #{ownerId}
+        ORDER BY id
+    </select>
+
+    <update id="update">
+        UPDATE shop SET
+        name = #{name},
+        images = #{images},
+        area = #{area},
+        address = #{address},
+        x = #{x},
+        y = #{y},
+        avg_price = #{avgPrice},
+        open_hours = #{openHours}
+        WHERE id = #{id} AND owner_id = #{ownerId}
+    </update>
 </mapper>

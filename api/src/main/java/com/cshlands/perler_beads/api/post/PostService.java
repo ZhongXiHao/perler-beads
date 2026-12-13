@@ -12,6 +12,8 @@ import com.cshlands.perler_beads.api.pattern.PatternRefService;
 import com.cshlands.perler_beads.api.pattern.PatternRefVO;
 import com.cshlands.perler_beads.api.shop.ShopBriefVO;
 import com.cshlands.perler_beads.api.shop.ShopService;
+import com.cshlands.perler_beads.api.upload.ImageValidation;
+import com.cshlands.perler_beads.api.upload.ImageValidationResult;
 import com.cshlands.perler_beads.api.user.FollowQuery;
 import com.cshlands.perler_beads.api.user.UserService;
 import com.cshlands.perler_beads.api.user.UserVO;
@@ -31,7 +33,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
@@ -47,9 +48,6 @@ class PostService {
     private final PostHotRank postHotRank;
     private final PostFeed postFeed;
     private final FollowQuery followQuery;
-
-    private static final Pattern IMAGE_URL =
-            Pattern.compile("^/api/uploads/\\d{4}/\\d{2}/[0-9a-f]{32}\\.(jpg|png|webp)$");
 
     /** 点赞明细：{@code post:liked:{postId}} → ZSET，member 是用户 id，score 是点赞时间戳（毫秒）。 */
     static final String LIKED_KEY_PREFIX = "post:liked:";
@@ -67,7 +65,10 @@ class PostService {
 
         // 1. 不查库的检查：字段组合、图片地址格式
         type.checkFields(request.patternId(), request.shopId(), request.images().size());
-        checkImageUrls(request.images());
+        ImageValidationResult result = ImageValidation.checkImageUrls(request.images());
+        if (!result.isValid()) {
+            throw new BizException(PostErrorCode.POST_IMAGES_INVALID, result.message());
+        }
 
         // 2. 店铺存在（只读）
         if (request.shopId() != null && shopService.getBriefByIds(List.of(request.shopId())).isEmpty()) {
@@ -327,19 +328,5 @@ class PostService {
             throw new IllegalStateException("帖子 " + postId + " 引用的" + what + "不存在，id=" + id);
         }
         return value;
-    }
-
-    private void checkImageUrls(List<String> images) {
-        Set<String> uniqueUrls = new HashSet<>(images.size());
-        for (String url : images) {
-            // 验前缀和格式（/api/uploads/yyyy/MM/32 位十六进制.扩展名），不检查文件是否真的存在
-            if (!IMAGE_URL.matcher(url).matches()) {
-                throw new BizException(PostErrorCode.POST_IMAGES_INVALID, "图片地址不合法：" + url);
-            }
-            // 验证图片地址的唯一性
-            if (!uniqueUrls.add(url)) {
-                throw new BizException(PostErrorCode.POST_IMAGES_INVALID, "图片地址重复：" + url);
-            }
-        }
     }
 }
