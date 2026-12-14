@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.cshlands.perler_beads.api.voucher.VoucherMapper">
+    <!-- 已上架（status = 1），普通券（type = 0）或没结束的秒杀券。没开始的秒杀券也算在售 -->
+    <sql id="onSaleCondition">
+        v.shop_id = #{shopId} AND v.status = 1 AND (v.type = 0 OR s.end_time > #{now})
+    </sql>
+
+    <select id="selectOnSaleByShopId" resultType="com.cshlands.perler_beads.api.voucher.VoucherRow">
+        SELECT v.id, v.shop_id, v.title, v.sub_title, v.rules, v.pay_value, v.actual_value, v.type,
+        s.stock, s.begin_time, s.end_time
+        FROM voucher v LEFT JOIN seckill_voucher s ON s.voucher_id = v.id
+        WHERE <include refid="onSaleCondition"/>
+        ORDER BY v.type DESC, v.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countOnSaleByShopId" resultType="int">
+        SELECT COUNT(*)
+        FROM voucher v LEFT JOIN seckill_voucher s ON s.voucher_id = v.id
+        WHERE <include refid="onSaleCondition"/>
+    </select>
+</mapper>

@@ -151,4 +151,12 @@ public class ShopService {
             throw new BizException(ShopErrorCode.SHOP_FORBIDDEN);
         }
     }
+
+    /** 检查店铺存在，不存在抛 404。 */
+    public void requireExists(long shopId) {
+        ShopRow row = shopMapper.selectById(shopId);
+        if (row == null) {
+            throw new BizException(ShopErrorCode.SHOP_NOT_FOUND);
+        }
+    }
 }
