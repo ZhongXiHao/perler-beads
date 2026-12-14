@@ -1,10 +1,12 @@
 package com.cshlands.perler_beads.api.voucher;
 
+import com.cshlands.perler_beads.api.common.auth.UserHolder;
 import com.cshlands.perler_beads.api.common.page.PageQuery;
 import com.cshlands.perler_beads.api.common.page.PageResult;
 import com.cshlands.perler_beads.api.shop.ShopService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
@@ -23,5 +25,21 @@ class VoucherService {
         List<VoucherVO> vouchers = voucherMapper.selectOnSaleByShopId(shopId, now, query.offset(), query.size())
                 .stream().map(VoucherVO::from).toList();
         return new PageResult<>(vouchers, voucherMapper.countOnSaleByShopId(shopId, now));
+    }
+
+    /** 店主发券。两条 INSERT 在一个事务里，不会出现没有 seckill_voucher 的秒杀券。 */
+    @Transactional
+    VoucherVO createVoucher(long shopId, NewVoucherRequest request) {
+        shopService.requireOwned(shopId, UserHolder.require());
+        NewVoucher newVoucher = NewVoucher.fromRequest(shopId, request, Instant.now());
+        NewSeckill newSeckill = newVoucher.getSeckill();
+        voucherMapper.insert(newVoucher);
+        if (newSeckill != null) {
+            newSeckill.setVoucherId(newVoucher.getId());
+            voucherMapper.insertSeckill(newSeckill);
+        }
+
+        // TODO: 秒杀券：提交后把库存装入 Redis
+        return VoucherVO.from(newVoucher, newSeckill);
     }
 }

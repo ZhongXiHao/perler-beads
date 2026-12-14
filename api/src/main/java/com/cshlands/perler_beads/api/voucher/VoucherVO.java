@@ -24,4 +24,18 @@ record VoucherVO(
                 row.type() == VoucherType.SECKILL ? new SeckillVO(row.stock(), row.beginTime(), row.endTime()) : null
         );
     }
+
+    static VoucherVO from(NewVoucher voucher, NewSeckill seckill) {
+        return new VoucherVO(
+                voucher.getId(),
+                voucher.getShopId(),
+                voucher.getTitle(),
+                voucher.getSubTitle(),
+                voucher.getRules(),
+                voucher.getPayValue(),
+                voucher.getActualValue(),
+                voucher.getType(),
+                seckill != null ? new SeckillVO(seckill.getStock(), seckill.getBeginTime(), seckill.getEndTime()) : null
+        );
+    }
 }
